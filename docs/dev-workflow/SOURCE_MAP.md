@@ -130,6 +130,7 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | --- | --- |
 | GitHub | stock-lab 的腳本自己呼叫 `gh`；這裡印命令，由代理執行後匯入結果 |
 | 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
+| 主線還沒有任何 workflow 檔 | stock-lab 沒有這種情形；這裡對主線 CI 改成提醒，讓第一個加入 CI 的 PR 能過 `merge-check`，PR 自己的檢查與審查照舊 |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
 
 ## 沒有移植
