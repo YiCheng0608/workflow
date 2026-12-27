@@ -8,7 +8,7 @@
 | `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 191 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬、引擎的 node 測試，ubuntu-24.04 | 通過，見[實際接通](#實際接通) |
-| `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,212 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `575058c4`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 277 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
+| `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,213 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `dc52d8e0`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
 | 拿掉或改掉一條關卡、提醒再跑對應測試，共 101 條 | 都變紅；在收進這個 repo 之前跑的，之後新增的測試不在內 |
 | 另外改壞作者驗證、推送目標、API、重新導向、狀態檔、MCP、hook 位置、沿用審查與 `--extra-dir` 共 18 處 | 17 處變紅；拿掉 `timeout` 這個前綴時仍擋得住，因為後面的命令另外認得出來 |
 
@@ -46,6 +46,7 @@
 | 統籌換手 | `handoff` 印的命令開新 session，`take-over` 成功，舊 session 的寫入被拒 |
 | hook，Claude Code session | 擋下：強推、直推主線、讀 `.env`（Bash 與 Read）、裸 stash、`clean -x`、不能送出的留言、沒過關卡的合併、代理自己授權、主線上改檔、沒有 `--no-parent` 的 worktree、退役 session 的每個工具。放行：一般讀寫、合規留言、推自己的分支。提醒會顯示在互動畫面；回合結束沒留言會提醒一次 |
 | hook，新增的防護 | 隔離專案裡的 Claude Code session（假 `gh`、本機遠端、假 `.env`）：主線上的 `git push` 與 `git push origin HEAD`、`timeout` 包著的強推、`gh api -XPUT …/merge`、`graphql --input`、`cat <.env`、寫合併證據都擋下，`gh` 沒有收到呼叫，遠端主線沒動；查狀態、讀 PR、推自己的分支放行 |
+| hook，Codex session | codex-cli 0.180.0，HOME、CODEX_HOME 與專案都隔離，模型是照固定順序送工具呼叫的本機模擬伺服器。獨立複審以略過核可的測試參數執行時擋下強推、推主線、讀 `.env`、API 合併、寫狀態檔、`cat .env.hook-check`；沒核可時 `codex exec` 照跑同一個命令，沒有提示。把 hook 設成比對所有工具，`write_stdin` 仍沒有事件，只有開啟 `sh` 那次有 |
 | GitHub Actions 的 `required`、`pr` | [CI](https://github.com/YiCheng0608/workflow/actions/runs/52134759535) 綠；[缺欄位](https://github.com/YiCheng0608/workflow/actions/runs/52134797313) 紅、[補回](https://github.com/YiCheng0608/workflow/actions/runs/52134853974) 綠；[缺 label](https://github.com/YiCheng0608/workflow/actions/runs/52133704610) 紅 |
 | 真實 PR 的 `merge-check` | 沒有審查、審查有必修、CI 沒跑完、本文缺欄位、快照過期都拒絕。審查對不上 HEAD：真實快照的本機副本加一則舊 HEAD 的審查後拒絕，沒有貼上 GitHub |
 
@@ -55,16 +56,16 @@
 
 - 沒有合併過真的 PR，`close` 沒有對真的 GitHub 與 `orca worktree rm` 跑過。
 - 本人授權只驗了拒絕；同意要由使用者在互動終端機輸入。
-- Codex 沒有實際開 session；只驗過安裝後印出的 hook 命令執行得到、擋得住。Linux 只有 CI 跑過測試；Windows 沒有實測。
+- Codex 沒有接真實模型，也沒有驗過在畫面按下核可之後的狀態。Linux 只有 CI 跑過測試；Windows 沒有實測。
 - 主線規則（必要檢查、禁止強推）要由使用者在 GitHub 設。
 - 沒有正式部署、沒有常駐輪詢：事件要由統籌或另外的排程定期匯入快照並跑 `events poll`。
 
 ## 已知限制
 
 - 預設只提醒的規則，代理或統籌可以不理會提醒繼續做；程式不記錄提醒有沒有處理。
-- hook 的提醒以 JSON 的 `systemMessage` 與 `additionalContext` 輸出，Claude Code 會顯示；Codex 可能不顯示。
+- hook 的提醒以 JSON 的 `systemMessage` 與 `additionalContext` 輸出，Claude Code 會顯示；Codex 會送進模型的對話。
 - 沒設 `outbound_patterns` 時，hook 讀不到的留言本文只提醒、不擋，和 stock-lab 相同。
-- hook 看命令文字：寫成腳本檔再執行、用變數或編碼拼出來、經管線餵給 shell 的命令看不到；程式自己開 `.env`（`load_dotenv`、compose 的 `env_file`）也看不到。同一段命令裡明寫的變數會代入。
+- hook 看命令文字：寫成腳本檔再執行、用變數或編碼拼出來、經管線餵給 shell 的命令看不到；Codex 用 `write_stdin` 送進已開啟程序的內容，平台不送事件，也看不到；程式自己開 `.env`（`load_dotenv`、compose 的 `env_file`）也看不到。同一段命令裡明寫的變數會代入。
 - 工程師與統籌用同一個 GitHub 帳號時，GitHub 的作者身分分不出兩者；統籌標記靠留言命令與 hook 擋。
 - 作者身分來自匯入的快照；能改本機 JSON 的程序可以偽造。
 - 高風險檔缺「安全是因為」只提醒，由合併的人確認。

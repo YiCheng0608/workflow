@@ -121,6 +121,21 @@ def push(p, args: list[str], at, opts: list[str]) -> str:
     return ""
 
 
+def subtree(p, args: list[str], at, opts: list[str]) -> str:
+    """git subtree push <遠端> <本機 commit>:<分支>；和 git push 同樣的規則。"""
+    names, _ = options(args, ("-P", "--prefix", "-m", "--message", "-b", "--branch", "--annotate", "--onto"))
+    return push(p, names[1:], at, opts) if names[:1] == ["push"] else ""
+
+
+def release_delete(p, tag: str, found: dict) -> str:
+    """gh release delete 加 --cleanup-tag 會連遠端 tag 一起刪；不加只刪 release。"""
+    if found.get("--cleanup-tag", ["false"])[-1].lower() in ("false", "f", "0"):
+        return ""
+    if is_release(p, tag) or re.search(r"[$`]", tag):
+        return "--cleanup-tag 會刪掉推上的發佈 tag；tag 不移動、不刪，要修正就打下一個"
+    return ""
+
+
 # --- gh api、curl
 
 class Body:

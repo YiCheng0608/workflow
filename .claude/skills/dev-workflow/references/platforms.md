@@ -5,7 +5,7 @@
 | Windows | 用 `python` 或 `py -3` 代替 `python3`；沒有時區資料時 `timezone` 寫 `+08:00`。偵測不到前任程序是否還在，busy 標記一律當成還在跑，要自己確認後刪掉 |
 | PowerShell | hook 以 shell 的寫法讀命令，PowerShell 特有的語法可能判成讀不懂而擋下 |
 | Claude Code | hook 放 `settings.json`，退役的 session 每個工具都擋 |
-| Codex | hook 只看得到 shell 命令、`apply_patch` 與 MCP 工具；沒有回合失敗與確認框事件，要靠讀畫面 |
+| Codex | hook 只看得到 shell 命令、`apply_patch` 與 MCP 工具；沒有回合失敗與確認框事件，要靠讀畫面。用 `write_stdin` 送進已開啟程序（例如 `sh`、`python3`）的內容沒有事件，擋不到。hook 要使用者先核可，見[安裝與設定](setup.md) |
 | Orca | `dispatch.backend` 是 `orca`：工具在本機呼叫 `orca worktree create`／`rm` 與 `terminal list`；其餘 `orca` 命令只印出來 |
 | 沒有 Orca | `dispatch.backend` 設 `git`：worktree 建在 `paths.worktree_dir`（預設在管理 checkout 旁），自己開 terminal，notify 的命令不能用 |
 | 只有一個 session | 流程不變：同一個人先後當統籌與工程師，審查另開全新的 session |

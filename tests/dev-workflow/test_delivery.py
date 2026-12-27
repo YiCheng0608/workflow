@@ -770,12 +770,12 @@ class Close(Flow):
         self.assertTrue(self.tree().exists())
 
     def test_only_a_folder_named_after_the_issue_goes(self):
-        keep = [self.write(f"家 目錄/{name}/a.txt", "x") for name in ("Documents", "t55", "t6/5x", "x15")]
+        keep = [self.write(f"家 目錄/{name}/a.txt", "x") for name in ("Documents", "t55", "t6/5x", "x15", "photos-5", "backup-2026-5", "5", "xt5")]
         for f in keep:
             self.close("--extra-dir", f.parent, "--apply", code=1)
             self.assertIn("看不出是 #5 的暫存", self.err)
             self.assertTrue(f.exists())
-        gone = [self.write(f"{name}/a.txt", "x").parent for name in ("家 目錄/t5-logs", "家 目錄/x/app-task-5/deep", "t5.out")]
+        gone = [self.write(f"{name}/a.txt", "x").parent for name in ("家 目錄/t5-logs", "家 目錄/x/app-task-5/deep", "t5.out", "issue_5")]
         self.close(*(x for f in gone for x in ("--extra-dir", f)), "--apply")
         self.assertFalse(any(f.exists() for f in gone))
 

@@ -33,7 +33,7 @@ GIT_TAKES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-pre
 GIT_VERBS = {"add", "am", "apply", "archive", "bisect", "blame", "branch", "cat-file", "checkout", "cherry-pick", "clean", "clone", "commit", "config",
              "describe", "diff", "fetch", "for-each-ref", "format-patch", "gc", "grep", "init", "log", "ls-files", "ls-remote", "ls-tree", "merge",
              "merge-base", "mv", "notes", "pull", "push", "rebase", "reflog", "remote", "reset", "restore", "rev-list", "rev-parse", "revert", "rm",
-             "shortlog", "show", "stash", "status", "submodule", "switch", "symbolic-ref", "tag", "update-ref", "version", "worktree"}
+             "shortlog", "show", "stash", "status", "submodule", "subtree", "switch", "symbolic-ref", "tag", "update-ref", "version", "worktree"}
 COMPOSE_TAKES = ("-p", "--project-name", "-f", "--file", "--profile", "--env-file", "--project-directory", "--parallel", "--progress", "--ansi")
 COMPOSE_CREATE = ("build", "create", "run", "scale", "up", "watch")
 
@@ -206,6 +206,8 @@ class Guard:
                 raise Deny("裸 git stash 分不出是誰的；用 git stash push -u -m <唯一標記>")
         if verb in ("push", "send-pack") and (why := remote.push(self.p, args, at, opts)):
             raise Deny(why)
+        if verb == "subtree" and (why := remote.subtree(self.p, args, at, opts)):
+            raise Deny(why)
         moves = verb == "tag" and {"-d", "-f", "--delete", "--force"} & set(found) or verb == "update-ref"
         if moves and any(remote.is_release(self.p, a) for a in args):
             raise Deny("發佈 tag 不移動、不刪；要修正就打下一個")
@@ -267,6 +269,9 @@ class Guard:
                 raise Deny(why)
             if unread:
                 self.unread(unread)
+        elif two == ("release", "delete"):
+            if why := remote.release_delete(self.p, "".join(names[2:3]), found):
+                raise Deny(why)
         elif two == ("alias", "set") and len(names) > 3:
             what = names[3]
             self.command(what[1:]) if what.startswith("!") else self.gh(shlex.split(what))
@@ -522,6 +527,10 @@ def cmd_snippet(args) -> int:
     matcher = "*" if claude else "^(Bash|apply_patch|mcp__.*)$"  # 退役的 session 每個工具都要擋
     events = ["UserPromptSubmit", "Stop", "SessionEnd"] + (["StopFailure", "Notification"] if claude else [])
     print(json.dumps({"hooks": {"PreToolUse": [{"matcher": matcher, **entry}], **{e: [entry] for e in events}}}, ensure_ascii=False, indent=2))
+    # stdout 只有設定，提示走 stderr
+    if not claude:
+        print("Codex 要由使用者在互動畫面親自核可這些 hook 才會執行；沒核可時 codex exec 不提示，也不擋。", file=sys.stderr)
+    print("放好設定後開新的 session，請代理執行 cat .env.hook-check：看到「dev-workflow 擋下」才算生效，看到找不到檔案就是沒生效。", file=sys.stderr)
     return OK
 
 

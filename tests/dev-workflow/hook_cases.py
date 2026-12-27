@@ -62,6 +62,14 @@ git push origin :refs/tags/v1.0.0
 git push -d origin v1.0.0
 git update-ref refs/tags/v1.0.0 HEAD
 git tag -fa v1.0.0 -m x
+git subtree push --prefix x origin master
+git subtree push --prefix=x origin HEAD:refs/heads/master
+git subtree --prefix x push origin master
+git subtree push -P x origin +task/5-fix
+gh release delete v1.0.0 --cleanup-tag
+gh release delete v1.0.0 -y --cleanup-tag=true -R o/app
+gh release delete --cleanup-tag "$TAG"
+timeout 5 gh release delete v1.0.0 --yes --cleanup-tag
 """.strip().splitlines()
 
 WRAPPED = """
@@ -233,6 +241,13 @@ git push --tags
 git push origin v1.0.1
 git push origin --delete task/5-old
 git push origin task/5-master
+git subtree push --prefix x origin task/5-fix
+git subtree split --prefix x master
+git subtree pull --prefix x origin master
+gh release delete v1.0.0 --yes
+gh release delete v1.0.0 --cleanup-tag=false
+gh release delete nightly --cleanup-tag
+gh release view v1.0.0
 timeout 60 git push origin task/5-fix
 timeout 60 python3 -m unittest
 git status

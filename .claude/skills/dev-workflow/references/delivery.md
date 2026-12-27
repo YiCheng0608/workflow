@@ -38,14 +38,14 @@
 
 | 對象 | 擋 | 改用 |
 | --- | --- | --- |
-| 主線與整合分支 | 推到那裡：寫明的、沒寫目標而目前分支或 push 設定會推到那裡的、`--all`、`--mirror`、萬用字元、變數；用 `gh api`、`curl`、graphql、GitHub MCP 工具合併、改檔、改 ref 或改規則；graphql 內容讀不到 | `git push <遠端> <自己的分支>`；`merge-check` 印的 `gh pr merge` |
-| 強推、發佈 tag | `--force` 各種寫法、`+refspec`、API 的 `force`；移動或刪除推上的 tag | 新的 commit、下一個 tag |
+| 主線與整合分支 | 推到那裡（`git push`、`git subtree push`）：寫明的、沒寫目標而目前分支或 push 設定會推到那裡的、`--all`、`--mirror`、萬用字元、變數；用 `gh api`、`curl`、graphql、GitHub MCP 工具合併、改檔、改 ref 或改規則；graphql 內容讀不到 | `git push <遠端> <自己的分支>`；`merge-check` 印的 `gh pr merge` |
+| 強推、發佈 tag | `--force` 各種寫法、`+refspec`、API 的 `force`；移動或刪除推上的 tag（含 `gh release delete --cleanup-tag`） | 新的 commit、下一個 tag |
 | 合併、部署 | 這個 session 剛才沒有對同一個 HEAD／tag 過檢查；squash、rebase、`--admin`、`--auto` | `merge-check`、`release check` |
 | `.env`、Codex 與 Claude 的登入檔 | 命令或檔案工具提到名稱（commit 訊息也算）、重新導向、萬用字元、連結；會打開整個目錄的搜尋或複製而底下有 `.env`；印出容器環境變數的 docker 命令 | `.env.example`、`git grep`、`git commit -F <檔>` |
 | 狀態檔（`<data_dir>/logs`）、工程師的記憶目錄 | 任何寫入：檔案工具、重新導向、`tee`、`cp`、`sed -i`、直譯器的 `-c` | `devflow.py`；讀可以 |
 | 資料與備份、別的 compose project | 刪除、`volume rm`、volume 與 system prune | 本人授權 |
 
-看不到的：寫成腳本檔再執行、變數或編碼拼出來的命令、程式自己開的檔。這些靠 GitHub 的主線規則（必要檢查、只收 PR、禁止強推）與檔案權限。
+看不到的：寫成腳本檔再執行、變數或編碼拼出來的命令、經管線餵給 shell 的命令（`… | sh`）、Codex 用 `write_stdin` 送進已開啟程序的內容、程式自己開的檔。這些靠 GitHub 的主線規則（必要檢查、只收 PR、禁止強推）與檔案權限。
 
 ## 派工
 

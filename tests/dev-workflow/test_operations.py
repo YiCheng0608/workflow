@@ -524,10 +524,12 @@ class HookConfig(HookCase):
         out = self.cli("hook-config", "--provider", provider, "--scope", scope, **kw)
         self.assertNotIn(str(self.box), out)
         self.assertNotIn(str(SKILL), out)
+        self.assertIn("cat .env.hook-check", self.err)
+        self.assertEqual("親自核可" in self.err, provider == "codex")
         return json.loads(out)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 
     def works(self, command, **env):
-        for text, code in (("ls", 0), ("git push --force", 2)):
+        for text, code in (("ls", 0), ("cat .env.hook-check", 2), ("git push --force", 2)):
             doc = json.dumps({"session_id": "e", "cwd": str(self.root), "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": text}})
             done = subprocess.run(["sh", "-c", command], cwd=self.root, env={**self.env, **env}, input=doc, capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(done.returncode, code, done.stderr)

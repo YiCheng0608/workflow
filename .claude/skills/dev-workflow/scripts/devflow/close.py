@@ -46,11 +46,11 @@ def guard(p, folder: Path) -> str:
 
 
 def not_ours(p, issue: int, folder: Path) -> str:
-    """看不出是這張單的暫存就不刪；"" 才能。目錄名（或家目錄底下的某一層上層）要帶單號，例如 t5、t5-logs、app-task-5。"""
+    """看不出是這張單的暫存就不刪；"" 才能。目錄名（或家目錄底下的某一層上層）要帶 t<單號>、task-<單號> 或 issue-<單號>，例如 t5-logs、app-task-5；只有數字不算。"""
     home = Path(os.path.realpath(paths.home(p.env)))
     real = Path(os.path.realpath(folder))
     parts = real.relative_to(home).parts if home in real.parents else real.parts[-1:]
-    if any(re.search(rf"(?:^|[-_.])(?:t|task[-_]?|issue[-_]?)?{issue}(?:$|[-_.])", x) for x in parts):
+    if any(re.search(rf"(?:^|[-_.])(?:t|task[-_]?|issue[-_]?){issue}(?:$|[-_.])", x) for x in parts):
         return ""
     return f"名稱沒有 t{issue}，看不出是 #{issue} 的暫存；確定要刪就由使用者自己刪"
 
