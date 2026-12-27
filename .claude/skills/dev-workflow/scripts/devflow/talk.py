@@ -12,6 +12,7 @@ from .util import OK, REFUSED, SETUP, USAGE, DevflowError, by_hand, epoch, first
 
 KINDS = ("question", "decision", "report", "review", "promise", "first_time")
 LINK = re.compile(r"#issuecomment-(\d+)")
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 
 
 def _pattern(prefix: str) -> re.Pattern:
@@ -26,6 +27,21 @@ def is_type(p, body, key: str) -> bool:
 def marked(p, body) -> bool:
     lines = (body or "").rstrip().splitlines()
     return bool(lines) and lines[-1].strip() == p["coordinator_mark"]
+
+
+def trusted(p, c: dict) -> bool | None:
+    """這則留言的作者能不能替專案說話。看 GitHub 給的 authorAssociation，不看內文：標記誰都能貼。沒有這個欄位是 None。"""
+    who = c.get("authorAssociation")
+    if not isinstance(who, str) or not who:
+        return None
+    logins = [x.lower() for x in p["review"]["trusted_logins"]]
+    login = c["author"].get("login") if isinstance(c.get("author"), dict) else None
+    return who in TRUSTED and (not logins or str(login or "").lower() in logins)
+
+
+def official(p, c: dict) -> bool:
+    """統籌的留言：作者可信，最後一行是統籌標記。"""
+    return trusted(p, c) is True and marked(p, c.get("body"))
 
 
 def unmark(p, body) -> str:
@@ -62,7 +78,7 @@ def unanswered(p, snap) -> tuple[list[dict], list[str]]:
                 notes.append(f"未查完：#{t['number']} 的留言")
             for c in t["comments"]:
                 body = c.get("body")
-                if is_type(p, body, "decision"):
+                if is_type(p, body, "decision") and trusted(p, c):
                     answered.update(LINK.findall(body))
                 elif is_type(p, body, "question"):
                     questions.append({"number": t["number"], "url": c.get("url") or "", "at": c.get("createdAt") or ""})

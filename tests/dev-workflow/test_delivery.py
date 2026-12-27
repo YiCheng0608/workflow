@@ -421,6 +421,38 @@ class Merge(ReadyPR):
         self.merge(1)
         self.assertIn("沒有統籌的審查留言", self.err)
 
+    def test_only_trusted_authors_can_approve(self):
+        for by, code in (("OWNER", 0), ("MEMBER", 0), ("COLLABORATOR", 0), ("NONE", 1), ("CONTRIBUTOR", 1), ("FIRST_TIME_CONTRIBUTOR", 1), ("MANNEQUIN", 1)):
+            with self.subTest(by):
+                self.one["comments"][0]["authorAssociation"] = by
+                self.merge(code)
+                if code:
+                    self.assertIn("沒有統籌的審查留言", self.err)
+
+    def test_an_outsider_can_neither_approve_nor_block(self):
+        outsider = lambda text: self.comment(9, text, mark=True, where="pull", by="NONE")  # noqa: E731
+        self.one["comments"].append(outsider(f"review：必修 9 項（head `{self.head}`）"))
+        self.merge()
+        self.one["comments"] = [self.comment(9, f"review：必修 1 項（head `{self.head}`）", mark=True, where="pull"),
+                                outsider(f"review：可合併，必修 0 項（head `{self.head}`）")]
+        self.merge(1)
+        self.assertIn("最新審查不是", self.err)
+
+    def test_an_unknown_author_is_not_judged(self):
+        for value in (None, "", 1):
+            with self.subTest(value=value):
+                self.one["comments"] = [self.review(self.head), self.comment(9, "回報：x", by=None)]
+                if value is not None:
+                    self.one["comments"][1]["authorAssociation"] = value
+                self.merge(1)
+                self.assertIn("看不出作者身分", self.err)
+        self.one["comments"] = [self.comment(9, f"review：可合併，必修 0 項（head `{self.head}`）", mark=True, by=None)]
+        self.merge(1)
+        self.snap()  # 清單與單張都一樣
+        self.threads.append(self.one)
+        self.merge(1)
+        self.assertIn("看不出作者身分", self.err)
+
     def test_red_base_blocks_all_but_its_fix(self):
         self.gh["runs"][0]["conclusion"] = "failure"
         self.merge(1)
@@ -511,6 +543,22 @@ class ReusedReview(ReadyPR):
         self.update_branch(github=False)
         self.refused()
 
+    def test_a_forged_update_with_extra_content_is_refused(self):
+        self.update_branch()
+        (self.root / "src" / "evil.py").write_text("x\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.by(True, "commit", "-q", "--amend", "--no-edit")  # committer 寫成 GitHub，內容多一個檔
+        self.refused()
+
+    def test_a_resolved_conflict_is_refused(self):
+        self.git("checkout", "-q", "master")
+        sha = self.commit(self.PATH, "主線也改\n")
+        self.git("push", "-q", "origin", "master")
+        self.gh["runs"].append(self.run_row(2, sha))
+        self.git("checkout", "-q", "task/5-fix")
+        self.by(True, "merge", "-q", "--no-ff", "-X", "ours", "-m", "Merge", "origin/master")
+        self.refused()
+
     def test_a_merge_of_another_branch_is_refused(self):
         self.git("checkout", "-qb", "other", "origin/master")
         self.commit("src/c.py")
@@ -554,6 +602,18 @@ class ReusedReviewOnIntegration(ReadyPR):
         self.assertIn("要重新審查", self.err)
         self.one["baseRefName"] = "feat/big"
         self.assertIn(f"--match-head-commit {new}", self.merge())
+
+
+class NamedReviewers(ReadyPR):
+    CONFIG = {"review": {"trusted_logins": ["Owner-1"]}}
+
+    def test_only_the_listed_accounts_count(self):
+        self.merge()
+        self.one["comments"][0].update(authorAssociation="MEMBER", author={"login": "member-1"})
+        self.merge(1)
+        self.assertIn("沒有統籌的審查留言", self.err)
+        del self.one["comments"][0]["author"]
+        self.merge(1)
 
 
 class StrictMerge(ReadyPR):
@@ -708,6 +768,16 @@ class Close(Flow):
             self.close("--extra-dir", folder, "--apply", code=1)
             self.assertIn("不能刪", self.err)
         self.assertTrue(self.tree().exists())
+
+    def test_only_a_folder_named_after_the_issue_goes(self):
+        keep = [self.write(f"家 目錄/{name}/a.txt", "x") for name in ("Documents", "t55", "t6/5x", "x15")]
+        for f in keep:
+            self.close("--extra-dir", f.parent, "--apply", code=1)
+            self.assertIn("看不出是 #5 的暫存", self.err)
+            self.assertTrue(f.exists())
+        gone = [self.write(f"{name}/a.txt", "x").parent for name in ("家 目錄/t5-logs", "家 目錄/x/app-task-5/deep", "t5.out")]
+        self.close(*(x for f in gone for x in ("--extra-dir", f)), "--apply")
+        self.assertFalse(any(f.exists() for f in gone))
 
     def test_an_active_terminal_blocks_it(self):
         fake = self.write("bin/orca", f"#!{sys.executable}\nimport json, os\nprint(json.dumps({{'result': {{'terminals': "

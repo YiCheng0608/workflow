@@ -52,9 +52,9 @@ class Flow(Sandbox):
         return out
 
     # --- 假的 GitHub 資料
-    def comment(self, number, text, mark=False, at="2026-12-28T01:30:00Z", where="issues"):
+    def comment(self, number, text, mark=False, at="2026-12-28T01:30:00Z", where="issues", by="OWNER"):
         self.comment_id += 1
-        return {"body": text + (f"\n\n{MARK}" if mark else ""), "createdAt": at,
+        return {"body": text + (f"\n\n{MARK}" if mark else ""), "createdAt": at, **({"authorAssociation": by, "author": {"login": f"{by.lower()}-1"}} if by else {}),
                 "url": f"https://github.com/o/{self.NAME}/{where}/{number}#issuecomment-{self.comment_id}"}
 
     def issue(self, number, title="[任務] x", text=None, comments=(), state="OPEN", **more):

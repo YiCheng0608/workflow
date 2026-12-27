@@ -214,7 +214,7 @@ class Rules(Sandbox):
         self.cli("install", "--dest", self.box / "s", code=1)
         self.cli("install", "--dest", self.box / "s", "--replace")
         self.assertEqual([p.name for p in (self.box / "s").iterdir()], ["dev-workflow"])
-        out = self.cli("install", "--target", "codex-user", env={"CODEX_HOME": str(self.box / "cx")})
+        out = self.cli("install", "--target", "claude-user", env={"CLAUDE_CONFIG_DIR": str(self.box / "cx")})
         self.assertEqual(out.strip(), str(self.box / "cx" / "skills" / "dev-workflow"))
 
 

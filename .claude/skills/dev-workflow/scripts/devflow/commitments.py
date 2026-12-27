@@ -64,7 +64,7 @@ def unrecorded(p, snap, book: Book) -> tuple[list[str], list[str]]:
             if not t["comments_complete"]:
                 notes.append(f"未查完：#{t['number']} 的留言")
             missing += [c["url"] for c in t["comments"]
-                        if talk.is_type(p, c.get("body"), "promise") and talk.marked(p, c.get("body")) and c.get("url") not in known]
+                        if talk.is_type(p, c.get("body"), "promise") and talk.official(p, c) and c.get("url") not in known]
     return missing, list(dict.fromkeys(notes))
 
 
@@ -257,6 +257,8 @@ def cmd_add(args) -> int:
         why = problems(p, draft, book, args.now, args.weekend_ok)
         notes = by_hand(p, why, [f"--url 指的留言不是{p.text('promise')}" for c in (thread or {}).get("comments", [])
                                  if c.get("url") == args.url and not talk.is_type(p, c.get("body"), "promise")])
+        if any(c.get("url") == args.url and talk.trusted(p, c) is False for c in (thread or {}).get("comments", [])):
+            why.append("--url 指的留言是外人寫的，不能當承諾的出處")
         if why:
             raise DevflowError("未寫入：\n- " + "\n- ".join(why), USAGE)
         append_lines(logs / FILE, [{k: v for k, v in draft.items() if v != []}])

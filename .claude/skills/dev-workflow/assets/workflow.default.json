@@ -1,5 +1,5 @@
 {
-  "$doc": "預設規則與 stock-lab 一致；各鍵的意思見 references/config.md",
+  "$doc": "預設規則；各鍵的意思見 references/config.md",
   "name": "",
   "project_id": "",
   "data_dir_name": "",
@@ -92,6 +92,7 @@
     "screenshot_paths": [],
     "diff_exclude": ["*.lock", "*.lock.txt", "*-lock.yaml", "package-lock.json"],
     "outbound_patterns": [],
+    "trusted_logins": [],
     "big_pr_lines": 1500,
     "big_pr_tokens": 30000,
     "stale_memory_field": true,

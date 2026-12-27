@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""把 stock-lab 自己的檢查和這份實作拿同一批輸入比對：python3.12 tests/dev-workflow/compare_stock_lab.py <stock-lab 目錄>。
+"""把 stock-lab 自己的檢查和這份實作拿同一批輸入比對：python3.12 tests/dev-workflow/compare_stock_lab.py <stock-lab 目錄> [--hooks 只比 hook]。
 
 只讀 stock-lab、不寫任何檔（-B 不留快取）。預設設定的答案要完全一樣；strict 只能多擋、不能少擋，多擋的要是列明的兩類。"""
 
@@ -10,13 +10,15 @@ import os
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 LAB = Path(sys.argv[1]).resolve()
 SKILL = Path(__file__).resolve().parents[2] / ".claude" / "skills" / "dev-workflow"
 sys.path.insert(0, str(SKILL / "scripts"))
-from devflow import close, intake, research, review  # noqa: E402
+import hook_cases  # noqa: E402
+from devflow import close, guard, intake, research, review  # noqa: E402
 from devflow.config import Project  # noqa: E402
 
 
@@ -108,6 +110,41 @@ def more_ac(promises, p, q):
     return wrong, total, extra
 
 
+def hooks(box):
+    """hook_cases 的命令交給兩邊的 hook：stock-lab 擋的這裡都要擋；這裡多擋的列出筆數。只判斷，不執行命令。"""
+    (box / "home").mkdir(parents=True)
+    env = {"PATH": os.environ["PATH"], "HOME": str(box / "home"), "LANG": "en_US.UTF-8", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    root, tree = box / "app", box / "task-5-fix"
+    p = project(root)
+
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=root, env=env, check=True, capture_output=True)
+
+    git("init", "-q", "-b", p["base_branch"])
+    git("commit", "-q", "--allow-empty", "-m", "x")
+    git("worktree", "add", "-q", "-b", "task/5-fix", str(tree))
+    rows = [(c, root) for c in hook_cases.PUSH + hook_cases.PUSH_ANYWHERE] + [(c, tree) for c in hook_cases.DENIED_IN_TASK + hook_cases.ALLOWED]
+
+    def one(row):
+        text, cwd = hook_cases.fill(row[0], box / "home" / "app-data", box), row[1]
+        doc = {"session_id": "s", "cwd": str(cwd), "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": text}}
+        old = subprocess.run(["node", str(LAB / "tools/ops/agent_guard.cjs")], cwd=cwd, env=env, input=json.dumps(doc), capture_output=True, text=True)
+        if old.returncode not in (0, 2):
+            raise SystemExit(f"stock-lab 的 hook 跑不起來：{old.stderr[:300]}")
+        try:
+            guard.Guard(Project(root, env), doc, 0).before()
+            new = False
+        except guard.Deny:
+            new = True
+        return text, old.returncode == 2 or '"deny"' in old.stdout, new, old.stderr
+
+    with ThreadPoolExecutor(6) as pool:
+        got = list(pool.map(one, rows))
+    print(f"hook 命令 {len(got)} 筆：兩邊都擋 {sum(o and n for _, o, n, _ in got)}，只有這裡擋 {sum(n and not o for _, o, n, _ in got)}，"
+          f"兩邊都放行 {sum(not o and not n for _, o, n, _ in got)}，只有 stock-lab 擋 {sum(o and not n for _, o, n, _ in got)}")
+    return [("hook 少擋", text, why.strip()[:200]) for text, o, n, why in got if o and not n]
+
+
 def by_people():
     """SOURCE_MAP 說「只靠人守」的列，GUARDRAILS 的強制手段欄要仍是「無」；有人補了檢查就要跟著改。"""
     rows = [[x.strip() for x in line.split("|")] for line in (LAB / "docs" / "GUARDRAILS.md").read_text(encoding="utf-8").splitlines() if line.startswith("| ")]
@@ -120,6 +157,11 @@ def by_people():
 
 
 def main():
+    if "--hooks" in sys.argv[2:]:
+        with tempfile.TemporaryDirectory() as folder:
+            wrong = hooks(Path(os.path.realpath(folder)) / "hooks")
+        print(*wrong, sep="\n")
+        return 1 if wrong else 0
     checks, promises, topics = load("tools/ci/checks.py"), load("tools/ops/commitments.py"), load("tools/research/topic_index.py")
     wrong, total, stricter = [], 0, {"只寫「通過」": 0, "上線後": 0}
     with tempfile.TemporaryDirectory() as folder:
@@ -187,6 +229,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         more, n = reuse(load("tools/ops/slots.py"), Path(folder))
         wrong, total = wrong + more, total + n
+        wrong += hooks(Path(folder) / "hooks")
     wrong += by_people()
     for w in wrong[:15]:
         print("不同：", w)

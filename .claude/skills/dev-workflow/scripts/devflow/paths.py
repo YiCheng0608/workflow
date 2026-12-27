@@ -150,12 +150,24 @@ def install_targets(project: Path | None = None, environ=None) -> dict[str, Path
     """各代理的 Skill 目錄。設定目錄有環境變數就用它，沒有才用該代理的慣例位置。"""
     env = os.environ if environ is None else environ
     claude = expand(env.get("CLAUDE_CONFIG_DIR") or "~/.claude", Path.cwd(), env)
-    codex = expand(env.get("CODEX_HOME") or "~/.codex", Path.cwd(), env)
-    out = {"claude-user": claude / "skills", "codex-user": codex / "skills"}
+    out = {"claude-user": claude / "skills", "codex-user": home(env) / ".agents" / "skills"}
     if project:
         out["claude-project"] = project / ".claude" / "skills"
         out["codex-project"] = project / ".agents" / "skills"
     return out
+
+
+def hook_places(provider: str, project: Path | None, environ=None) -> list[tuple[str, Path]]:
+    """[(寫進 hook 設定的寫法, 現在是哪裡)]，照先後找。project 是 None 時找使用者目錄。"""
+    env = os.environ if environ is None else environ
+    targets = install_targets(project, env)
+    if project:
+        shown = "$CLAUDE_PROJECT_DIR/.claude/skills" if provider == "claude" else "$(git rev-parse --show-toplevel)/.agents/skills"
+        return [(shown, targets[f"{provider}-project"])]
+    if provider == "claude":
+        return [("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills", targets["claude-user"])]
+    return [("$HOME/.agents/skills", targets["codex-user"]),
+            ("${CODEX_HOME:-$HOME/.codex}/skills", expand(env.get("CODEX_HOME") or "~/.codex", Path.cwd(), env) / "skills")]
 
 
 def overlaps(a: Path, b: Path) -> bool:

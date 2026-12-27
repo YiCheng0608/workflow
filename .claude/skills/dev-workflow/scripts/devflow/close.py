@@ -13,7 +13,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from . import commitments, coordinator, dispatch, intake, lesson, paths, review, slots, snapshot
+from . import commitments, coordinator, dispatch, intake, lesson, paths, review, slots, snapshot, talk
 from .util import AC_OPEN, OK, PARTIAL, USAGE, DevflowError, by_hand, iso, remind, run, write_json
 
 _NAME_END = r"[^\s/\\`'\"<>|（）()，。；、：:*\]]+"
@@ -43,6 +43,16 @@ def guard(p, folder: Path) -> str:
         if ".git" in folders or ".git" in files:
             return f"裡面有 Git repo（{here}）"
     return ""
+
+
+def not_ours(p, issue: int, folder: Path) -> str:
+    """看不出是這張單的暫存就不刪；"" 才能。目錄名（或家目錄底下的某一層上層）要帶單號，例如 t5、t5-logs、app-task-5。"""
+    home = Path(os.path.realpath(paths.home(p.env)))
+    real = Path(os.path.realpath(folder))
+    parts = real.relative_to(home).parts if home in real.parents else real.parts[-1:]
+    if any(re.search(rf"(?:^|[-_.])(?:t|task[-_]?|issue[-_]?)?{issue}(?:$|[-_.])", x) for x in parts):
+        return ""
+    return f"名稱沒有 t{issue}，看不出是 #{issue} 的暫存；確定要刪就由使用者自己刪"
 
 
 def sums(folder: Path) -> tuple[set[str], str]:
@@ -210,11 +220,11 @@ def plan(p, args, logs) -> dict:
     if own.is_dir() and own not in folders:
         folders.append(own)
     for f in folders:
-        if why := guard(p, f):
+        if why := guard(p, f) or not_ours(p, args.issue, f):
             out.append(f"不能刪 {f}：{why}")
     if not out:
         texts = {f"Issue #{args.issue} ": issue.get("body") or "", f"PR #{pr['number']} ": pr.get("body") or "",
-                 "留言": "\n".join(c.get("body") or "" for c in issue["comments"] + pr["comments"])}
+                 "留言": "\n".join(c.get("body") or "" for c in issue["comments"] + pr["comments"] if talk.trusted(p, c) is not False)}
         lost, refs = evidence(p, args.issue, folders, base_ref, texts)
         if lost and not args.no_evidence_needed:
             out += lost

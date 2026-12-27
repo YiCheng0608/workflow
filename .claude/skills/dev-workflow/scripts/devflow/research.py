@@ -426,7 +426,7 @@ def cmd_explore(args) -> int:
     c = next((c for c in (t or {}).get("comments", []) if c.get("url") == args.decision), None)
     if c is None:
         out.append(f"快照沒有這則決定：{args.decision}")
-    elif not (talk.is_type(p, c.get("body"), "decision") and talk.marked(p, c.get("body"))):
+    elif not (talk.is_type(p, c.get("body"), "decision") and talk.official(p, c)):
         out.append("--decision 指的不是統籌的決定")
     for x in out:
         print(f"- {x}")
@@ -445,7 +445,7 @@ def cmd_no_topic(args) -> int:
         if number != p["research"]["list_issue"]:
             raise DevflowError(f"要是清單單 #{p['research']['list_issue']} 的留言")
         c = next((c for c in (snap.thread(number) or {}).get("comments", []) if c.get("url") == args.url), None)
-        if c is None or not talk.marked(p, c.get("body")) or not re.match(re.escape(p.text("no_topic")).replace("：", "[：:]") + r"\s*\S", first_line(c.get("body"))):
+        if c is None or not talk.official(p, c) or not re.match(re.escape(p.text("no_topic")).replace("：", "[：:]") + r"\s*\S", first_line(c.get("body"))):
             raise DevflowError(f"快照裡那則留言要由統籌寫，第一行「{p.text('no_topic')}<理由>」")
         write_json(logs / "no-topic.json", {"url": args.url, "at": iso(args.now), "fingerprint": fingerprint(p, snap), "by": me})
     print(f"已記；研究輸入或清單有變、或滿 {p['research']['no_topic_days']} 天就恢復提醒")

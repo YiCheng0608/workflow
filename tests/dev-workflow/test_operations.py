@@ -5,9 +5,13 @@ import json
 import os
 import subprocess
 import sys
+from unittest import mock
 
+import hook_cases
 from flow import MARK, Flow
-from helper import NOW
+from helper import NOW, SKILL
+
+from devflow import config, guard  # helper 把 Skill 的 scripts 放進 sys.path
 
 
 class Release(Flow):
@@ -270,6 +274,10 @@ class Research(Flow):
         self.cli("research", "explore-check", "--file", self.write("e.md", text), "--decision", d["url"])
         short = self.write("s.md", text[:20])
         self.by_hand(lambda c: self.cli("research", "explore-check", "--file", short, "--decision", d["url"], code=c), "缺「對照組」")
+        d["authorAssociation"] = "NONE"
+        self.snap()
+        self.cli("research", "explore-check", "--file", self.write("e.md", text), "--decision", d["url"], code=1)
+        d["authorAssociation"] = "OWNER"
         d["body"] = d["body"].replace("決定：", "回報：")  # 沒有核准就不能跑，和模式無關
         self.snap()
         self.cli("research", "explore-check", "--file", self.write("e.md", text), "--decision", d["url"], code=1)
@@ -399,12 +407,158 @@ class Hook(HookCase):
         turn("Notification", notification_type="permission_prompt")
         self.assertEqual(state()["state"], "blocked")
 
-    def test_the_snippet_has_no_machine_path(self):
+
+class HookCommands(HookCase):
+    """hook_cases 的整張表；同一個程序裡判斷，才跑得完。真的以 hook 程序執行的在 Hook。"""
+
+    def setUp(self):
+        super().setUp()
+        self.tree5 = self.box / "task-5-fix"
+        self.git("worktree", "add", "-q", "-b", "task/5-fix", str(self.tree5), "origin/master")  # 上游是 origin/master
+        self.write("merge.graphql", "mutation{mergePullRequest(input:{}){x}}")
+        self.write("read.graphql", "query{viewer{login}}")
+        self.write("merge.json", {"query": "mutation{mergePullRequest(input:{}){x}}"})
+        patch = mock.patch.dict(os.environ, self.env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def verdict(self, command, cwd):
+        text = hook_cases.fill(command, self.home / "app-data", self.box)
+        g = guard.Guard(config.Project(self.root, self.env), {"cwd": str(cwd), "session_id": "eng-1", "tool_name": "Bash", "tool_input": {"command": text}}, 0)
+        try:
+            g.before()
+        except guard.Deny as e:
+            return str(e)
+        return ""
+
+    def denied(self, commands, cwd):
+        for c in commands:
+            with self.subTest(c, cwd=cwd.name):
+                self.assertTrue(self.verdict(c, cwd), "放行了")
+
+    def allowed(self, commands, cwd):
+        for c in commands:
+            with self.subTest(c, cwd=cwd.name):
+                self.assertEqual(self.verdict(c, cwd), "")
+
+    def test_nothing_reaches_the_main_line(self):
+        self.denied(hook_cases.PUSH, self.root)
+        self.denied(hook_cases.PUSH_ANYWHERE, self.root)
+        self.denied(hook_cases.PUSH_ANYWHERE, self.tree5)
+
+    def test_the_configured_destination_counts(self):
+        for key, value in (("remote.origin.push", "HEAD:refs/heads/master"), ("remote.origin.push", "+HEAD:refs/heads/x"),
+                           ("remote.origin.mirror", "true"), ("push.default", "upstream"), ("push.default", "matching"),
+                           ("alias.pub", "push origin master"), ("alias.pub", "!git push --force")):
+            with self.subTest(key, value=value):
+                self.git("config", key, value)
+                self.assertTrue(self.verdict("git pub" if key == "alias.pub" else "git push", self.tree5))
+                self.git("config", "--unset", key)
+        self.allowed(["git push"], self.tree5)
+
+    def test_an_integration_branch_is_a_main_line_too(self):
+        f = self.root / ".devflow" / "workflow.json"
+        f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "integration_branches": ["feat/big"]}), encoding="utf-8")
+        self.denied(["git push origin feat/big", "gh api -X PATCH repos/o/app/git/refs/heads/feat%2Fbig -f sha=a"], self.tree5)
+
+    def test_wrappers_do_not_hide_the_command(self):
+        self.denied(hook_cases.WRAPPED, self.tree5)
+
+    def test_the_api_is_no_way_around(self):
+        self.denied(hook_cases.API, self.tree5)
+
+    def test_env_files(self):
+        self.denied(hook_cases.ENV, self.tree5)
+        (self.tree5 / ".env").write_text("FAKE=1\n", encoding="utf-8")
+        (self.tree5 / "plain.txt").symlink_to(self.tree5 / ".env")
+        self.denied(["cat plain.txt", "grep -rn FAKE .", "grep -rn FAKE", "rg --hidden FAKE", "rg -uu FAKE", "cp -r . /tmp/x", "tar cf x.tar .",
+                     "find . -type f | xargs cat", 'cd "$SOMEWHERE" && grep -rn FAKE .', "find . -type f -exec cat {} ;", "git grep --untracked FAKE", "cat .e*", "cat .en?", "cat .[e]nv", "tail .*"], self.tree5)
+        self.allowed(["git grep FAKE", "rg FAKE", "grep FAKE README.md", "find . -name '*.md' | xargs cat", "ls -a", "grep '.*x' README.md"], self.tree5)
+
+    def test_other_projects_containers(self):
+        self.denied(hook_cases.DOCKER, self.tree5)
+
+    def test_state_files(self):
+        self.denied(hook_cases.STATE, self.tree5)
+        memory = "'" + str(self.home / ".claude" / "projects" / "x" / "memory" / "a.md") + "'"
+        self.denied([f"echo x >> {memory}", f"echo x | tee {memory}"], self.tree5)
+        self.allowed([f"echo x >> {memory}"], self.root)
+
+    def test_ordinary_work_passes(self):
+        self.allowed(hook_cases.ALLOWED + hook_cases.ONLY_HERE, self.tree5)
+
+
+class HookTools(HookCase):
+    def test_a_marked_or_merging_mcp_call(self):
+        self.hook("mcp__github__merge_pull_request", 2, owner="o", repo="app", pull_number=2)
+        self.assertIn("gh pr merge", self.err)
+        self.hook("mcp__plugin_x__enablePullRequestAutoMerge", 2, repo="app")
+        self.hook("mcp__github__push_files", 2, repo="app", branch="master")
+        self.hook("mcp__github__create_or_update_file", 2, repo="app", path="a.md")
+        self.hook("mcp__github__add_issue_comment", 2, repo="app", body=f"決定：x\n\n{MARK}")
+        self.hook("mcp__github__add_issue_comment", 2, repo="app", body="SECRET-1")
+        self.hook("mcp__fs__write_file", 2, path=str(self.logs / "merge-evidence.jsonl"), content="x")
+        self.hook("mcp__fs__read_file", 2, path=".env")
+        self.hook("mcp__github__push_files", 0, repo="app", branch="task/5-fix")
+        self.hook("mcp__github__get_pull_request", 0, repo="app", pull_number=2)
+        self.hook("mcp__github__add_issue_comment", 0, repo="app", body="回報：x")
+        self.hook("mcp__sheets__merge_cells", 0, range="A1:B2")
+
+    def test_search_tools(self):
+        self.hook("Grep", 0, pattern="x")
+        (self.root / ".env").write_text("FAKE=1\n", encoding="utf-8")
+        self.hook("Grep", 2, pattern="FAKE")
+        self.hook("Grep", 2, pattern="FAKE", glob="**/.env*")
+        self.hook("Glob", 2, pattern="**/.env")
+        self.hook("Grep", 0, pattern="FAKE", glob="*.{py,md}")
+        self.hook("Grep", 0, pattern="FAKE", type="py")
+        self.hook("Glob", 0, pattern="**/*")
+        (self.root / ".gitignore").write_text(".env\n", encoding="utf-8")
+        self.hook("Grep", 0, pattern="FAKE")
+
+
+class HookConfig(HookCase):
+    """印出來的 hook 命令要真的跑得到；Skill 不在那裡就不印。"""
+
+    def printed(self, provider, scope, **kw):
+        out = self.cli("hook-config", "--provider", provider, "--scope", scope, **kw)
+        self.assertNotIn(str(self.box), out)
+        self.assertNotIn(str(SKILL), out)
+        return json.loads(out)["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+
+    def works(self, command, **env):
+        for text, code in (("ls", 0), ("git push --force", 2)):
+            doc = json.dumps({"session_id": "e", "cwd": str(self.root), "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": text}})
+            done = subprocess.run(["sh", "-c", command], cwd=self.root, env={**self.env, **env}, input=doc, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, code, done.stderr)
+        self.assertIn("禁止強推", done.stderr)
+
+    def test_nothing_is_printed_without_an_installed_skill(self):
         for provider in ("claude", "codex"):
-            for scope in ("project", "user"):
-                out = self.cli("hook-config", "--provider", provider, "--scope", scope)
-                self.assertNotIn(str(self.home), out)
-                self.assertIn("PreToolUse", json.loads(out)["hooks"])
+            for scope in ("user", "project"):
+                self.cli("hook-config", "--provider", provider, "--scope", scope, code=1)
+                self.assertIn(f"--target {provider}-{scope}", self.err)
+
+    def test_after_install_sh(self):
+        done = subprocess.run(["bash", str(SKILL.parents[2] / "install.sh"), "--target", str(self.home / ".agents" / "skills"),
+                               "--target", str(self.home / ".claude" / "skills")], env=self.env, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for provider, folder in (("codex", "$HOME/.agents/skills/"), ("claude", "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/")):
+            command = self.printed(provider, "user")
+            self.assertIn(folder, command)
+            self.works(command)
+
+    def test_after_the_skills_own_install(self):
+        for target in ("codex-user", "claude-user", "codex-project", "claude-project"):
+            self.cli("install", "--target", target)
+            self.works(self.printed(*target.split("-")), CLAUDE_PROJECT_DIR=str(self.root))
+
+    def test_an_older_codex_folder_is_still_found(self):
+        env = {"CODEX_HOME": str(self.box / "cx")}
+        self.cli("install", "--dest", self.box / "cx" / "skills")
+        command = self.printed("codex", "user", env=env)
+        self.assertIn("${CODEX_HOME:-$HOME/.codex}/skills/", command)
+        self.works(command, **env)
 
 
 class HookWithoutPatterns(HookCase):

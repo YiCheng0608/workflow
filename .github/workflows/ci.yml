@@ -27,6 +27,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -B tests/dev-workflow/run.py
+      - run: python -B tests/dev-workflow/simulate.py
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

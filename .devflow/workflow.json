@@ -14,7 +14,9 @@
       ".github/workflows/",
       ".devflow/workflow.json",
       ".claude/settings.json",
-      ".claude/skills/dev-workflow/scripts/"
+      ".codex/hooks.json",
+      ".claude/skills/dev-workflow/scripts/",
+      ".claude/skills/dev-workflow/assets/"
     ],
     "product_paths": [
       ".claude/skills/",

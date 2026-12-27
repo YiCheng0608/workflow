@@ -2,7 +2,7 @@
 
 | 項目 | 差異 |
 | --- | --- |
-| Windows | 用 `python` 或 `py -3` 代替 `python3`；沒有時區資料時 `timezone` 寫 `+08:00`。偵測不到前任程序是否還在，busy 標記一律當成還在跑，要自己確認後刪掉。還沒有在 Windows 實測 |
+| Windows | 用 `python` 或 `py -3` 代替 `python3`；沒有時區資料時 `timezone` 寫 `+08:00`。偵測不到前任程序是否還在，busy 標記一律當成還在跑，要自己確認後刪掉 |
 | PowerShell | hook 以 shell 的寫法讀命令，PowerShell 特有的語法可能判成讀不懂而擋下 |
 | Claude Code | hook 放 `settings.json`，退役的 session 每個工具都擋 |
 | Codex | hook 只看得到 shell 命令、`apply_patch` 與 MCP 工具；沒有回合失敗與確認框事件，要靠讀畫面 |

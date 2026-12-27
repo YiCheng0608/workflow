@@ -1,12 +1,12 @@
 # 設定
 
-專案只寫和預設不同的鍵；預設在 [workflow.default.json](../assets/workflow.default.json)，和 stock-lab 的規則相同。不認得的鍵、型別不對都會拒絕。規則只寫在這一處，其他文件放連結。
+專案只寫和預設不同的鍵；預設在 [workflow.default.json](../assets/workflow.default.json)。不認得的鍵、型別不對都會拒絕。規則只寫在這一處，其他文件放連結。
 
 | 鍵 | 用途 |
 | --- | --- |
 | `github_repo`、`project_number`、`governance_issue` | `owner/name`、看板號（0 是不用）、使用者決定的治理單 |
 | `base_branch`、`remote`、`integration_branches` | 主線、遠端、長期整合分支 |
-| `strict` | 只靠人守的規則要不要自動拒絕。預設 `false`，和 stock-lab 相同：印「人工核對（不擋）」後照做。`true` 全部改成拒絕，見[自動拒絕與人工核對](delivery.md#自動拒絕與人工核對) |
+| `strict` | 只靠人守的規則要不要自動拒絕。預設 `false`：印「人工核對（不擋）」後照做。`true` 全部改成拒絕，見[自動拒絕與人工核對](delivery.md#自動拒絕與人工核對) |
 | `slots` | 同時開發的任務數，預設 3 |
 | `snapshot_max_age_minutes` | 快照、合併與部署證據的有效分鐘 |
 | `timezone` | IANA 名稱或 `+08:00` |
@@ -37,7 +37,7 @@
 
 ## 審查
 
-`review.high_risk_paths`、`product_paths`、`screenshot_paths`：`/` 結尾是整個目錄；含 `*` 只在同一層比，沒有 `/` 時比檔名；`!` 開頭是排除。會放寬關卡的檔（`.devflow/workflow.json`、hook 設定、CI、部署與遷移、排程）應列進高風險。
+`review.high_risk_paths`、`product_paths`、`screenshot_paths`：`/` 結尾是整個目錄；含 `*` 只在同一層比，沒有 `/` 時比檔名；`!` 開頭是排除。會放寬關卡的檔（`.devflow/workflow.json`、hook 設定 `.claude/settings.json` 與 `.codex/hooks.json`、CI、部署與遷移、排程；Skill 裝在專案裡時還有它的 `scripts/` 與 `assets/`）應列進高風險。
 
 | 鍵 | 用途 |
 | --- | --- |
@@ -45,8 +45,9 @@
 | `independent_review_label` | 高風險 PR 的 label |
 | `big_pr_lines`、`big_pr_tokens`、`diff_exclude` | 大 PR 門檻與不計的檔 |
 | `outbound_patterns` | 不能送上 GitHub 的內容（正規表示式），留言、PR 與 hook 都查；有設時，hook 讀不到本文的命令也擋 |
+| `trusted_logins` | 留言能替專案說話的 GitHub 帳號。空的時看 GitHub 的身分：repo 擁有者、組織成員、協作者都算；組織成員多、不是人人能合併時要列名 |
 | `stale_memory_field` | PR 是否必填「會過期的記憶」 |
-| `allow_base_merge_after_review` | 審查後只有 GitHub update-branch 併入目標分支時沿用原審查；預設 `true`，同 stock-lab。`false`：HEAD 一變就要在新 HEAD 複核；和 `strict` 各自獨立 |
+| `allow_base_merge_after_review` | 審查後只有 GitHub update-branch 併入目標分支時沿用原審查；預設 `true`。`false`：HEAD 一變就要在新 HEAD 複核；和 `strict` 各自獨立 |
 | `lessons.table` | 規則對照表的檔；設了之後 `lesson prove` 提醒同一個改動要更新它 |
 
 ## 發布、授權、環境

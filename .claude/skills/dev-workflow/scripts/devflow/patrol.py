@@ -30,8 +30,10 @@ def unsynced(p, snap) -> tuple[list[str], list[str]]:
         m = talk.LINK.search(c.get("url") or "")
         if not m:
             continue
+        if talk.trusted(p, c) is False:  # 外人在治理單說的不是使用者的決定
+            continue
         off = any(l.strip().startswith(p.text("not_synced")) for l in text.splitlines())
-        if m[1] in ids or int(m[1]) <= upto or (off and talk.marked(p, text)):
+        if m[1] in ids or int(m[1]) <= upto or (off and talk.official(p, c)):
             covered |= {m[1], *talk.LINK.findall(text)}
             continue
         decision = talk.is_type(p, text, "decision") or talk.is_type(p, text, "promise")

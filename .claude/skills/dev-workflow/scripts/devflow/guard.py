@@ -2,7 +2,8 @@
 
 讀 stdin 的 hook JSON（session_id、cwd、hook_event_name、tool_name、tool_input）。exit 2 擋下，理由在 stderr；
 exit 0 放行。讀不懂輸入或設定時也是 exit 2：寧可擋下。專案沒有 .devflow/workflow.json 就不管。
-擋得到的是代理工具的呼叫；寫成腳本檔再執行、或變數拼出來的命令看不到，由 CI 與主線規則補。"""
+擋得到的是代理工具的呼叫；寫成腳本檔再執行、或變數拼出來的命令看不到，由 CI 與主線規則補。
+推送、API 與 MCP 的目標在 remote 判斷，.env 在 envfiles 判斷。"""
 
 from __future__ import annotations
 
@@ -13,40 +14,32 @@ import shlex
 import sys
 from pathlib import Path
 
-from . import authorize, config, coordinator, intake, paths, release, shell, slots, talk
-from .util import OK, DevflowError, epoch, iso, one_line, read_json, read_lines, read_text, write_json
+from . import authorize, config, coordinator, envfiles, paths, release, remote, shell, slots, talk
+from .util import OK, REFUSED, DevflowError, epoch, iso, one_line, read_json, read_lines, read_text, write_json
 
 DENY = 2
 FILE_KEYS = ("file_path", "path", "notebook_path")
 WRITES = ("Edit", "Write", "NotebookEdit", "MultiEdit", "apply_patch")
 SHELL_TOOLS = ("Bash", "PowerShell", "Monitor", "shell", "local_shell", "exec_command")
+NO_ENV = "不讀寫 .env 與代理的登入檔；要它的值時請使用者執行，key 看 .env.example"
+STATE = "流程的狀態檔只由 devflow.py 寫"
+# 帶到狀態檔也只是讀的命令；cp 這類只看目的地
+READERS = {"", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "zgrep", "rg", "jq", "ls", "wc", "stat", "file", "diff", "cmp", "shasum",
+           "sha256sum", "md5", "md5sum", "test", "[", "[[", "echo", "printf", "cd", "pushd", "find", "sort", "uniq", "cut", "tr", "awk", "sed", "du",
+           "readlink", "realpath", "basename", "dirname", "git", "gh", "column", "nl", "tac", "export", "for", "case", "orca",
+           "rm", "rmdir", "unlink", "Remove-Item"}  # 刪除另由 remove 判斷
+COPIES = ("cp", "mv", "ln", "install", "rsync", "scp", "ditto")
+GIT_TAKES = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source")
+GIT_VERBS = {"add", "am", "apply", "archive", "bisect", "blame", "branch", "cat-file", "checkout", "cherry-pick", "clean", "clone", "commit", "config",
+             "describe", "diff", "fetch", "for-each-ref", "format-patch", "gc", "grep", "init", "log", "ls-files", "ls-remote", "ls-tree", "merge",
+             "merge-base", "mv", "notes", "pull", "push", "rebase", "reflog", "remote", "reset", "restore", "rev-list", "rev-parse", "revert", "rm",
+             "shortlog", "show", "stash", "status", "submodule", "switch", "symbolic-ref", "tag", "update-ref", "version", "worktree"}
+COMPOSE_TAKES = ("-p", "--project-name", "-f", "--file", "--profile", "--env-file", "--project-directory", "--parallel", "--progress", "--ansi")
 COMPOSE_CREATE = ("build", "create", "run", "scale", "up", "watch")
 
 
 class Deny(Exception):
     pass
-
-
-def is_env(text: str) -> bool:
-    name = re.split(r"[/\\=:@]", text)[-1].strip("'\"")
-    return name == ".env" or (name.startswith(".env.") and not name.endswith(".example"))
-
-
-def options(words: list[str], takes: tuple = ()) -> tuple[list[str], dict[str, list[str]]]:
-    """(位置參數, 選項 → 值)；takes 是後面要接值的選項。"""
-    rest, found, i = [], {}, 0
-    while i < len(words):
-        w = words[i]
-        if w.startswith("-") and w != "-":
-            key, eq, value = w.partition("=")
-            if not eq and key in takes and i + 1 < len(words):
-                i += 1
-                value = words[i]
-            found.setdefault(key, []).append(value)
-        else:
-            rest.append(w)
-        i += 1
-    return rest, found
 
 
 class Guard:
@@ -65,13 +58,13 @@ class Guard:
             raise Deny(text)
         self.notes.append(text)
 
-    def resolve(self, text: str) -> Path:
+    def resolve(self, text: str, start: Path | None = None) -> Path:
         text = re.sub(r"^\$\{?HOME\}?(?=/|$)", "~", text)
         text = re.sub(r"^\$\{?DEVFLOW_DATA_DIR\}?(?=/|$)", lambda _: str(self.p.data_dir), text)
         try:
-            return Path(os.path.realpath(paths.expand(text, self.cwd, self.p.env)))
+            return Path(os.path.realpath(paths.expand(text, start or self.cwd, self.p.env)))
         except DevflowError:  # 沒設的變數：看不出是哪裡
-            return Path(os.path.realpath(self.cwd / text))
+            return Path(os.path.realpath((start or self.cwd) / text))
 
     def coordinator_now(self) -> bool:
         beat = coordinator.heartbeat(self.logs)
@@ -87,23 +80,47 @@ class Guard:
     # --- 檔案工具
 
     def file(self, text: str, write: bool) -> None:
-        if is_env(text):
-            raise Deny("不讀寫 .env；要它的值時請使用者執行，key 看 .env.example")
+        target = self.resolve(text)
+        if envfiles.mention(text) or envfiles.is_name(target.name):
+            raise Deny(NO_ENV)
         if not write:
             return
-        target = self.resolve(text)
-        if target.parent == Path(os.path.realpath(self.logs)) or Path(os.path.realpath(self.logs)) in target.parents:
-            raise Deny("流程的狀態檔只由 devflow.py 寫")
+        self.written(text)
         here = self.branch(target.parent)
-        mine = self.branch(self.cwd)
         if here and here[0] == self.p["base_branch"] and paths.main_checkout(here[1], self.p.tool("git")) == here[1] \
                 and here[1] == paths.main_checkout(self.p.root, self.p.tool("git")):
             raise Deny(f"管理 checkout 在 {self.p['base_branch']} 上不直接改檔；開 worktree 或 branch")
+
+    def written(self, text: str) -> None:
+        """不管用哪個工具都不能直接寫的位置：狀態檔、工程師的記憶目錄。"""
+        target, logs = self.resolve(text), Path(os.path.realpath(self.logs))
+        if target == logs or logs in target.parents:
+            raise Deny(STATE)
         claude = paths.install_targets(None, self.p.env)["claude-user"].parent / "projects"
         roots = {Path(os.path.realpath(claude)), Path(os.path.realpath(paths.home(self.p.env) / ".claude" / "projects"))}
-        in_memory = any(r in target.parents and target.relative_to(r).parts[1:2] == ("memory",) for r in roots)
-        if in_memory and mine and mine[0].startswith("task/"):
-            raise Deny("工程師不改記憶目錄；寫在 PR 本文「會過期的記憶」，由統籌結案時改")
+        if any(r in target.parents and target.relative_to(r).parts[1:2] == ("memory",) for r in roots):
+            mine = self.branch(self.cwd)
+            if mine and mine[0].startswith("task/"):
+                raise Deny("工程師不改記憶目錄；寫在 PR 本文「會過期的記憶」，由統籌結案時改")
+
+    def search(self) -> None:
+        """Grep 會打開 .gitignore 沒列的隱藏檔；Glob 只列名稱，樣式直接找 .env 才擋。"""
+        for key in ("glob", "pattern"):
+            if (key == "glob" or self.tool == "Glob") and envfiles.mention(str(self.input.get(key) or "")):
+                raise Deny("不搜 .env")
+        folder = self.resolve(str(self.input.get("path") or "."))
+        if self.tool == "Glob" or not folder.is_dir() or self.input.get("type"):
+            return
+        globs = str(self.input.get("glob") or "").split()
+        only, skip = [g for g in globs if not g.startswith("!")], [g[1:] for g in globs if g.startswith("!")]
+        listed = slots.git(self.p, "ls-files", "-co", "--exclude-standard", cwd=folder, check=False).splitlines() if self.branch(folder) else None
+        try:
+            found = envfiles.under(folder, listed)
+        except ValueError:
+            raise Deny("目錄太大，看不出會不會搜到 .env；改小範圍") from None
+        for name in {x.rsplit("/", 1)[-1] for x in found}:
+            if (not only or any(envfiles.fits(g, name) for g in only)) and not any(envfiles.fits(g, name) for g in skip):
+                raise Deny(f"會搜到 {name}；用 glob 指定要的檔，或把它列進 .gitignore")
 
     # --- shell
 
@@ -112,32 +129,74 @@ class Guard:
             found = shell.split(text)
         except shell.Unreadable as e:
             raise Deny(f"讀不懂這段命令（{e}），無法確認沒有違規；拆開或改寫") from None
+        known = shell.assigned(text)
         for words in found:
+            words = shell.Command([shell.fill(w, known) for w in words], [(op, shell.fill(w, known)) for op, w in words.redirects])
             name, rest = words[0], words[1:]
             if name in ("cd", "pushd") and rest:  # 後面的相對路徑從這裡算
                 self.cwd = self.resolve(rest[-1])
-            if any(is_env(w) for w in rest) and name not in ("echo", "printf", "git"):
-                raise Deny("不讀寫 .env；要它的值時請使用者執行，key 看 .env.example")
-            check = {"git": self.git, "gh": self.gh, "docker": self.docker, "docker-compose": lambda r: self.compose(r), "orca": self.orca,
-                     "rm": self.remove, "rmdir": self.remove, "mv": lambda r: self.remove(options(r)[0][:-1]), "Remove-Item": self.remove, "unlink": self.remove, "find": self.find}.get(name)
+            if why := envfiles.denial(words, text, self.resolve):
+                raise Deny(f"{NO_ENV}（{why}）")
+            self.writes(words, text)
+            check = {"git": self.git, "gh": self.gh, "docker": self.docker, "docker-compose": self.compose, "orca": self.orca,
+                     "rm": self.remove, "rmdir": self.remove, "mv": lambda r: self.remove(remote.options(r, ("-t", "--target-directory", "-S"))[0][:-1] or r),
+                     "Remove-Item": self.remove, "unlink": self.remove, "find": self.find}.get(name)
             if check:
                 check(rest)
+            elif name in ("curl", "wget", "http", "https", "xh") and (why := remote.http(self.p, rest)):
+                raise Deny(why)
             if any(w.endswith("devflow.py") for w in words):
                 self.devflow(words)
             self.deploy(words)
+
+    def writes(self, words: shell.Command, text: str) -> None:
+        """重新導向與會寫檔的命令，不能寫到狀態檔與記憶目錄。"""
+        for op, target in words.redirects:
+            if ">" in op:
+                self.written(target)
+        name, rest = words[0], words[1:]
+        short = "".join(w[1:] for w in rest if re.fullmatch(r"-[A-Za-z]+(?:\..*)?", w))
+        edits = name in ("sed", "perl") and ("i" in short or any(w.startswith("--in-place") for w in rest)) or name == "sort" and "o" in short
+        if any(w.endswith("devflow.py") for w in words[:3]) or name in READERS and not edits:
+            return
+        if envfiles.INTERPRETER.match(name) and not edits:
+            spots = (str(self.logs), str(self.logs.resolve()), f"{self.p.data_dir.name}/logs/")
+            if ({"-c", "-e", "-p", "-", "--eval"} & set(rest) or "<<" in text) and any(x in text for x in spots):
+                raise Deny(f"{STATE}；要讀用 cat 或 jq")
+            return
+        names, found = remote.options(rest, ("-t", "--target-directory") if name in COPIES else ())
+        into = found.get("-t", []) + found.get("--target-directory", []) if name in COPIES else []
+        names = into or names[-1:] if name in COPIES else names
+        for w in names:
+            self.written(w.partition("=")[2] if name == "dd" else w)
 
     def devflow(self, words: list[str]) -> None:
         if "authorize" in words and "grant" in words:
             raise Deny("本人授權只能由使用者在自己的終端機執行，代理轉述無效")
 
     def git(self, rest: list[str]) -> None:
+        at, opts = self.cwd, []
         while rest and rest[0].startswith("-"):
-            rest = rest[2:] if rest[0] in ("-C", "-c", "--git-dir", "--work-tree") else rest[1:]
+            key, eq, value = rest[0].partition("=")
+            rest = rest[1:]
+            if key in GIT_TAKES and not eq and rest:
+                value, rest = rest[0], rest[1:]
+            if key == "-C":
+                at = self.resolve(value, at)
+            elif key in ("--git-dir", "--work-tree"):
+                opts.append(f"{key}={value}")
+            elif key == "-c":
+                opts += ["-c", value]
         if not rest:
             return
         verb, args = rest[0], rest[1:]
-        short = "".join(a[1:] for a in args if re.fullmatch(r"-[A-Za-z]+", a))
-        if verb == "clean" and re.search("[xX]", short):
+        if verb not in GIT_VERBS and at.is_dir() and (alias := slots.git(self.p, *opts, "config", f"alias.{verb}", cwd=at, check=False)):
+            if alias.startswith("!"):
+                return self.command(shlex.join(["cd", str(at)]) + "\n" + alias[1:] + " " + shlex.join(args))
+            words = shlex.split(alias)
+            return self.git([*(["-C", str(at)] if at != self.cwd else []), *words, *args]) if words[:1] != [verb] else None
+        _, found = remote.options(args)
+        if verb == "clean" and {"-x", "-X"} & set(found):
             raise Deny("git clean -x／-X 會刪掉 .gitignore 內的資料與設定")
         if verb == "stash":
             what = args[0] if args and not args[0].startswith("-") else ""
@@ -145,21 +204,11 @@ class Guard:
                 raise Deny("stash 是所有 worktree 共用的；用 git stash apply <sha>，再找到自己那筆 drop")
             if what not in ("push", "apply", "list", "drop", "show", "create", "store", "branch"):
                 raise Deny("裸 git stash 分不出是誰的；用 git stash push -u -m <唯一標記>")
-        if verb == "push":
-            names, _ = options(args, ("--repo", "-o", "--push-option"))
-            refs = names[1:]
-            if "f" in short or any(a.startswith("--force") or a == "--mirror" for a in args) or any(r.startswith("+") for r in refs):
-                raise Deny("禁止強推（含 --force-with-lease 與 +refspec）")
-            delete = "--delete" in args or "d" in short
-            for r in refs:
-                target = r.split(":", 1)[-1].removeprefix("refs/heads/").removeprefix("refs/tags/")
-                if (delete or r.startswith(":")) and re.fullmatch(self.p["release"]["tag_pattern"], target):
-                    raise Deny("推上後的發佈 tag 不移動、不刪；要修正就打下一個")
-                if target in (self.p["base_branch"], *self.p["integration_branches"]):
-                    raise Deny(f"{target} 只收 PR，不直接推")
-        if verb == "tag" and re.search("[df]", short) or verb == "tag" and {"--delete", "--force"} & set(args):
-            if any(re.fullmatch(self.p["release"]["tag_pattern"], a) for a in args):
-                raise Deny("發佈 tag 不移動、不刪；要修正就打下一個")
+        if verb in ("push", "send-pack") and (why := remote.push(self.p, args, at, opts)):
+            raise Deny(why)
+        moves = verb == "tag" and {"-d", "-f", "--delete", "--force"} & set(found) or verb == "update-ref"
+        if moves and any(remote.is_release(self.p, a) for a in args):
+            raise Deny("發佈 tag 不移動、不刪；要修正就打下一個")
 
     def unread(self, text: str) -> None:
         """本文讀不到：有設出站檢查就擋（不能確認沒有不該送的內容），沒設時和 stock-lab 一樣放行。"""
@@ -189,8 +238,8 @@ class Guard:
 
     def gh(self, rest: list[str]) -> None:
         takes = ("--repo", "-R", "--body-file", "-F", "--body", "-b", "--match-head-commit", "--title", "-t", "--subject", "--label", "-l",
-                 "--add-label", "--base", "-B", "--head", "-H", "--milestone", "--author-email", "--method", "-X", "-f", "--field", "--raw-field")
-        names, found = options(rest, takes)
+                 "--add-label", "--base", "-B", "--head", "-H", "--milestone", "--author-email", "--method", "-X", "-f", "--field", "--raw-field", "--json", "--jq", "--input")
+        names, found = remote.options(rest, takes)
         two = tuple(names[:2])
         if two == ("pr", "merge") and "--help" not in found:
             self.merge(names[2:], found)
@@ -213,16 +262,14 @@ class Guard:
         elif two in (("issue", "create"), ("issue", "edit"), ("pr", "create"), ("pr", "edit")):
             self._body(found, ("--body", "-b", "--fill", "--fill-first", "--fill-verbose"))
         elif names[:1] == ["api"]:
-            method = (found.get("--method", []) + found.get("-X", []) + ["" if not {"-f", "-F", "--field", "--raw-field", "--input"} & set(found) else "POST"])[0].upper()
-            where = names[1] if len(names) > 1 else ""
-            if method in ("PUT", "POST") and re.search(r"pulls/\d+/merge$", where):
-                raise Deny("合併只走 gh pr merge，並先過 devflow.py merge-check")
-            if method in ("POST", "PATCH") and re.search(r"/comments(/\d+)?$", where):
-                self.unread("留言用 gh issue comment／gh pr comment --body-file")
-            if where == "graphql" and any("mergePullRequest" in v for vs in found.values() for v in vs):
-                raise Deny("合併不走 graphql")
-            if where == "graphql" and any("addComment" in v for vs in found.values() for v in vs):
-                self.unread("留言不走 graphql")
+            why, unread = remote.api(self.p, rest[rest.index("api") + 1:], self.resolve)
+            if why:
+                raise Deny(why)
+            if unread:
+                self.unread(unread)
+        elif two == ("alias", "set") and len(names) > 3:
+            what = names[3]
+            self.command(what[1:]) if what.startswith("!") else self.gh(shlex.split(what))
 
     def merge(self, names: list[str], found: dict) -> None:
         if {"--squash", "-s", "--rebase", "-r", "--admin", "--auto"} & set(found) or not {"--merge", "-m"} & set(found):
@@ -240,7 +287,7 @@ class Guard:
             raise Deny(why)
 
     def orca(self, rest: list[str]) -> None:
-        names, found = options(rest, ("--text", "--terminal", "--worktree", "--name", "--repo", "--title", "--command", "--base-branch"))
+        names, found = remote.options(rest, ("--environment", "--text", "--terminal", "--worktree", "--name", "--repo", "--title", "--command", "--base-branch"))
         two = tuple(names[:2])
         if "--help" in found:
             return
@@ -253,44 +300,71 @@ class Guard:
             if not any(re.fullmatch(re.sub(r"\\\{\w+\\\}", r"\\S+", s), text) for s in shapes):
                 self.by_hand("先在 Issue／PR 留言，terminal 只傳連結；用 devflow.py notify 取得命令")
 
-    def _project(self, found: dict) -> str:
-        return (found.get("-p", []) + found.get("--project-name", []) + [self.p.env.get("COMPOSE_PROJECT_NAME", "")])[0]
+    def _project(self, before: list[str]) -> str:
+        """compose 用最後一個 -p。"""
+        found = remote.options([x if not x.startswith("--project-name") else x.replace("--project-name", "-p", 1) for x in before], COMPOSE_TAKES)[1]
+        return (found.get("-p") or [self.p.env.get("COMPOSE_PROJECT_NAME", "")])[-1]
 
     def _test(self, name: str) -> bool:
-        return any(re.match(rf"{re.escape(x)}\d", name) for x in self.p["environment"]["test_project_prefixes"])
+        return any(re.match(rf"{re.escape(x)}\d+(?:$|[-_])", name) for x in self.p["environment"]["test_project_prefixes"])
 
     def docker(self, rest: list[str]) -> None:
         while rest and rest[0].startswith("-"):
             rest = rest[2:] if rest[0] in ("-H", "--host", "--context", "-c", "--config") else rest[1:]
         if not rest:
             return
-        if rest[0] == "compose":
+        group = rest[0] in ("container", "image", "service") and rest[1:2] or rest
+        if group[0] == "inspect" and re.search(r"Env|(?<!Host)Config\b(?!\.\w)|\$|^\s*$|json \.\s*\}", self._format(rest)):
+            raise Deny("docker inspect 會印出容器的環境變數；用 --format 只取要的欄位")
+        if rest[0] in ("exec", "run") or rest[:2] in (["container", "exec"], ["container", "run"]):
+            self._prints_env(rest)
+        if rest[0] == "compose" or rest[:2] == ["stack", "config"]:
             self.compose(rest[1:])
         elif rest[:2] in (["volume", "prune"], ["system", "prune"]):
             raise Deny("不跑 prune：會刪到別的任務或正式環境的資源")
         elif rest[:2] in (["image", "prune"], ["builder", "prune"]):
             self.by_hand("image 與 build cache 是所有任務共用的，工程師與審查不跑 prune；空間不夠由統籌清")
         elif rest[:2] in (["volume", "rm"], ["volume", "remove"]):
-            for v in options(rest[2:])[0]:
+            for v in remote.options(rest[2:])[0]:
                 if not self._test(v):
                     raise Deny(f"volume {v} 不是任務的資源；刪正式資料要使用者本人執行")
 
+    @staticmethod
+    def _format(rest: list[str]) -> str:
+        found = remote.options(rest, ("-f", "--format"))[1]
+        return (found.get("-f", []) + found.get("--format", []) + [""])[0]
+
+    @staticmethod
+    def _prints_env(rest: list[str]) -> None:
+        if any(re.search(r"(?:^|[\s/;&|])(?:env|printenv)(?:$|[\s;&|])|/environ\b", w) for w in rest[1:]):
+            raise Deny("會印出容器的環境變數（.env 的值）")
+
     def compose(self, rest: list[str]) -> None:
+        at = next((i for i, w in enumerate(rest) if w in ("config", "convert", "exec", "run", *COMPOSE_CREATE, "down", "rm")
+                   and not (i and rest[i - 1] in COMPOSE_TAKES)), len(rest))
+        verb, after = "".join(rest[at:at + 1]), rest[at + 1:]
+        if verb in ("config", "convert"):
+            quiet = any(w in ("-q", "--quiet", "--no-interpolate", "--services", "--images")
+                        and not (i and after[i - 1] in (*COMPOSE_TAKES, "-o", "--output", "--format", "--hash")) for i, w in enumerate(after))
+            if not quiet or any(re.match(r"-o|--output|--environment$|--variables$|-[^=]*=(?:false|f|0)$", w, re.I) for w in after):
+                raise Deny("compose config 會展開並印出 .env 的值；加 -q 或 --no-interpolate")
+        if verb in ("exec", "run"):
+            self._prints_env(rest[at:])
         i = next((i for i, w in enumerate(rest) if w in (*COMPOSE_CREATE, "down", "rm")
-                  and not (i and rest[i - 1] in ("-p", "--project-name", "-f", "--file", "--profile", "--env-file"))), None)
+                  and not (i and rest[i - 1] in COMPOSE_TAKES)), None)
         if i is None:
             return
-        _, found = options(rest[:i], ("-p", "--project-name", "-f", "--file", "--profile", "--env-file"))
-        name, verb = self._project(found), rest[i]
-        flags = rest[i + 1:]
+        name, verb = self._project(rest[:i]), rest[i]
+        flags = remote.options(rest[i + 1:], ("-t", "--timeout"))[1]
         if verb in COMPOSE_CREATE and not self._test(name):
             raise Deny(f"compose project「{name or '沒指定'}」不是任務的；用 -p task-<issue>")
-        if (verb == "down" and any(w in ("-v", "--volumes") for w in flags) or verb == "rm" and any(re.fullmatch(r"-[a-z]*v[a-z]*", w) for w in flags)) and not self._test(name):
+        if verb in ("down", "rm") and {"-v", "--volumes"} & set(flags) and not self._test(name):
             raise Deny(f"compose project「{name or '沒指定'}」的 volume 不是任務的，不能刪")
 
     def remove(self, rest: list[str]) -> None:
-        for text in options(rest)[0]:
-            self.protected(text)
+        for text in remote.options(rest)[0]:
+            if text not in ("{}", ";", "+"):  # find -exec 的記號
+                self.protected(text)
 
     def find(self, rest: list[str]) -> None:
         if "-delete" in rest or "rm" in rest:
@@ -349,9 +423,27 @@ class Guard:
             for key in FILE_KEYS:
                 if isinstance(self.input.get(key), str):
                     self.file(self.input[key], self.tool in WRITES)
-            for key in ("glob", "pattern"):
-                if self.tool in ("Glob", "Grep") and key in self.input and (key == "glob" or self.tool == "Glob") and is_env(str(self.input[key])):
-                    raise Deny("不搜 .env")
+            if self.tool in ("Glob", "Grep"):
+                self.search()
+            elif self.tool.startswith("mcp__"):
+                self.mcp()
+
+    def mcp(self) -> None:
+        if why := remote.mcp(self.p, self.tool, self.input):
+            raise Deny(why)
+        for key, value in self.input.items():
+            if isinstance(value, str) and re.search(r"path|file|glob|source", key, re.I) and envfiles.mention(value):
+                raise Deny(NO_ENV)
+        if re.match(r"(?:write|edit|create|move|delete|append|copy)", self.tool.rsplit("__", 1)[-1]) and "repo" not in self.input:
+            for key in ("path", "file_path", "destination"):
+                if isinstance(self.input.get(key), str):
+                    self.written(self.input[key])
+        body = self.input.get("body")
+        if isinstance(body, str) and ("github" in self.tool.lower() or "repo" in self.input):
+            if hits := talk.outbound(self.p, body):
+                raise Deny("本文有不能送上 GitHub 的內容：" + "；".join(hits))
+            if talk.marked(self.p, body) and not self.coordinator_now():
+                raise Deny("統籌標記只有現任統籌能用")
 
     def turn(self, event: str, doc: dict) -> str:
         """工程師 session 的回合狀態；回合結束沒留言時提醒一次。"""
@@ -412,10 +504,19 @@ def cmd_hook(args) -> int:
 
 
 def cmd_snippet(args) -> int:
-    """印 hook 設定；位置用代理自己的變數，不寫這台機器的路徑。"""
+    """印 hook 設定；位置用代理自己的變數，不寫這台機器的路徑。那裡沒有這個 Skill 就不印：
+    hook 找不到腳本時 python 以 2 結束，代理會當成擋下，每個工具都不能用。"""
     tail = f"{paths.SKILL_NAME}/scripts/devflow.py"
-    where = {("claude", "project"): f'"$CLAUDE_PROJECT_DIR/.claude/skills/{tail}"', ("claude", "user"): f'"${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}/skills/{tail}"',
-             ("codex", "project"): f'"$(git rev-parse --show-toplevel)/.agents/skills/{tail}"', ("codex", "user"): f'"${{CODEX_HOME:-$HOME/.codex}}/skills/{tail}"'}[args.provider, args.scope]
+    project = None
+    if args.scope == "project":
+        project = paths.find_project(args.project, Path.cwd())
+    places = paths.hook_places(args.provider, project)
+    where = next((shown for shown, folder in places if (folder / tail).is_file()), None)
+    if where is None:
+        looked = "、".join(shown for shown, _ in places)
+        raise DevflowError(f"{looked} 都沒有 {paths.SKILL_NAME}；先安裝：devflow.py install --target {args.provider}-{args.scope}"
+                           "（或這個 repo 的 install.sh），裝在專案就用 --scope project", REFUSED)
+    where = f'"{where}/{tail}"'
     entry = {"hooks": [{"type": "command", "command": f"python3 {where} hook", "timeout": 60}]}
     claude = args.provider == "claude"
     matcher = "*" if claude else "^(Bash|apply_patch|mcp__.*)$"  # 退役的 session 每個工具都要擋

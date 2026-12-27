@@ -124,7 +124,7 @@ def covers(p, pr: dict, reviewed: str) -> bool:
 
 def risk_evidence(p, pr: dict, risky: list[str]) -> list[str]:
     """高風險檔在還算數（covers）的審查留言裡，各要有「安全是因為 …；證明：…」。"""
-    texts = [c["body"] for c in pr["comments"] if talk.is_type(p, c.get("body"), "review")
+    texts = [c["body"] for c in pr["comments"] if talk.trusted(p, c) and talk.is_type(p, c.get("body"), "review")
              and (m := slots.HEAD.search(c["body"].lstrip().splitlines()[0])) and covers(p, pr, m[1])]
     ok = re.compile(re.escape(p.text("safe_because")) + r"\s*[^\s<；;].*" + re.escape(p.text("proof")).replace("：", "[：:]") + r"\s*[^\s<]")
     rows = [l for t in texts for l in t.splitlines() if ok.search(l)]
@@ -140,7 +140,7 @@ def merge_problems(p, snap, pr: dict, fixes_base: bool) -> tuple[list[str], dict
     if base not in (p["base_branch"], *p["integration_branches"]):
         out.append(f"目標分支不收：{base}")
     if not pr["comments_complete"]:
-        out.append("未查完：PR 留言")
+        out.append("未查完：PR 留言沒讀完，或有留言看不出作者身分（authorAssociation）；用 gh pr view 重新取得再匯入")
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         return [*out, "快照沒有完整的 head SHA"], facts, []
     ref = f"{p['remote']}/{pr.get('headRefName')}"
@@ -156,7 +156,7 @@ def merge_problems(p, snap, pr: dict, fixes_base: bool) -> tuple[list[str], dict
         out.append(f"HEAD {head[:7]} 的 CI 不是全綠：{'、'.join(notes)}")
     review = slots.last_review(p, pr)
     if not review:
-        out.append("沒有統籌的審查留言")
+        out.append("沒有統籌的審查留言（要有統籌標記，作者是這個 repo 的擁有者、成員或協作者）")
     elif not review["mergeable"]:
         out.append(f"最新審查不是「{p.text('mergeable')}」")
     elif not covers(p, pr, review["head"]):

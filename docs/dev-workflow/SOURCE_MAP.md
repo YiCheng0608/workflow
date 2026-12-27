@@ -25,7 +25,7 @@
 | 研究循環、查重複、重開、停手 | `.claude/skills/research-loop`、`tools/research/topic_index.py` | `research …`；`research.py` | 命令（查重複的 exit 碼）、提醒（登記） |
 | 判定版本、多重比較、驗證段一次、結論用字 | `docs/spec/evidence.md` | 同上 | 命令、提醒（登記輪次、結論用字） |
 | tag、部署時段、執行中 job、schema、讀回、回退、備份先新後舊 | `docs/RELEASE.md`、`tools/ops/deploy.sh` | `release …`；`release.py` | 命令、hook |
-| 強推、stash、clean、刪資料、compose、`.env`、管理 checkout、記憶目錄 | `tools/ops/agent_guard.cjs`、`stock_lab_guard.cjs`、`docs/GUARDRAILS.md` | `hook`；`guard.py`、`shell.py` | hook |
+| 強推、stash、clean、刪資料、compose、`.env`、管理 checkout、記憶目錄 | `tools/ops/agent_guard.cjs`、`stock_lab_guard.cjs`、`docs/GUARDRAILS.md` | `hook`；`guard.py`、`shell.py`、`remote.py`、`envfiles.py` | hook |
 
 環境值（時段、路徑、資源、job 名稱）都在 `assets/profiles/stock-lab.json`，預設是空的。
 
@@ -119,7 +119,10 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 主線紅不合併其他 PR、不結案 | 合併由統籌遵守（`docs/WORKFLOW.md:156`）；結案由 `close_task.sh` 擋 |
 | 本人在互動終端機授權付費、正式刪除、對外操作 | 由代理遵守 |
 | 只有現任統籌能寫入、不能冒用統籌標記、退役後全部停止 | hook 擋退役的 session，其餘由代理遵守 |
-| 刪資料、volume／system prune、改寫狀態檔、強推、動主線與 tag | hook 擋大部分，其餘由代理遵守 |
+| 刪資料、volume／system prune、改寫狀態檔、強推、動主線與 tag | hook 擋強推與刪資料；直接推主線、`gh api` 或 MCP 合併由代理遵守 |
+| 審查、決定、承諾的作者要是擁有者、成員或協作者 | `coordinator_json.py` 對部分查詢用 `author_association` 過濾 |
+| 沿用審查時重做一次合併比對內容 | 只看 commit 的兩個 parent 與 committer |
+| `--extra-dir` 的名稱要帶單號 | 只擋保護目錄 |
 | 部署前要有 `release check` 的證據、只回退到部署過的版本、備份先新後舊 | `deploy.sh` 與 `docs/RELEASE.md` |
 | 驗證段只跑一次、代號不重用、機制要在同義詞表、探索性回測要有統籌決定 | `docs/spec/evidence.md`；重跑或亂登記補不回來 |
 | 快照過期、留言或查詢不完整 | 完整查詢才判定「沒有」 |
@@ -131,6 +134,8 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | GitHub | stock-lab 的腳本自己呼叫 `gh`；這裡印命令，由代理執行後匯入結果 |
 | 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
 | 主線還沒有任何 workflow 檔 | stock-lab 沒有這種情形；這裡對主線 CI 改成提醒，讓第一個加入 CI 的 PR 能過 `merge-check`，PR 自己的檢查與審查照舊 |
+| `.env` 的規則 | 和 `agent_guard.cjs` 相同的擋法；登入檔只認 Codex 與 Claude 設定目錄裡的，不擋專案自己的 `auth.json` |
+| stock-lab 專屬的 hook 規則 | 沒有移植：heredoc 內文的反引號、`pr-assets` 分支、報價遮蔽、`smoke` 開頭的 compose project |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
 
 ## 沒有移植

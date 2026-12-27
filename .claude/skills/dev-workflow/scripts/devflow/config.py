@@ -87,7 +87,7 @@ def check(data: dict, where: str) -> None:
             fail('release.forbidden_windows 的每一項要是 ["HH:MM", "HH:MM"]')
     for section, key in (
         ("review", "required_checks"), ("review", "high_risk_paths"), ("review", "product_paths"),
-        ("review", "screenshot_paths"), ("review", "diff_exclude"), ("review", "outbound_patterns"),
+        ("review", "screenshot_paths"), ("review", "diff_exclude"), ("review", "outbound_patterns"), ("review", "trusted_logins"),
         ("release", "deploy_command"), ("release", "rollback_command"), ("release", "backup_command"),
         ("release", "readback_command"), ("release", "schema_command"), ("release", "cleanup_command"),
         ("release", "blocking_jobs"), ("authorization", "actions"), ("text", "prompt_marks"),

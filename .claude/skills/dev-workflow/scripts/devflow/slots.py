@@ -117,7 +117,7 @@ def ci(p, pr: dict) -> tuple[str, list[str]]:
 
 
 def last_review(p, pr: dict) -> dict | None:
-    found = [c for c in pr["comments"] if talk.is_type(p, c.get("body"), "review") and talk.marked(p, c.get("body"))]
+    found = [c for c in pr["comments"] if talk.is_type(p, c.get("body"), "review") and talk.official(p, c)]
     if not found:
         return None
     text = first_line(found[-1]["body"])
@@ -128,17 +128,21 @@ def last_review(p, pr: dict) -> dict | None:
 
 
 def only_base_merges(p, reviewed: str, head: str, base: str) -> bool | None:
-    """reviewed 之後只有 GitHub update-branch 併入 PR 目標分支 base 的 merge commit；本機沒有 commit 時 None。"""
+    """reviewed 之後只有 GitHub update-branch 併入 PR 目標分支 base 的 merge commit；本機沒有 commit 時 None。
+
+    committer 是 GitHub 這件事本機也寫得出來，所以另外自己重做一次合併，內容要一模一樣。"""
     if head.startswith(reviewed):
         return True
     if not (has_commit(p, reviewed) and has_commit(p, head)):
         return None
     if not is_ancestor(p, reviewed, head):
         return False
-    log = git(p, "log", "--first-parent", "--format=%P|%cn|%ce", f"{reviewed}..{head}", check=False)
+    log = git(p, "log", "--first-parent", "--format=%P|%T|%cn|%ce", f"{reviewed}..{head}", check=False)
     for text in log.splitlines():
-        parents, _, who = text.partition("|")
+        parents, tree, who = text.split("|", 2)
         if len(parents.split()) != 2 or who != GITHUB or not is_ancestor(p, parents.split()[1], f"{p['remote']}/{base}"):
+            return False
+        if git(p, "merge-tree", "--write-tree", *parents.split(), check=False) != tree:  # 有衝突、內容多改，或 git 舊於 2.38
             return False
     return bool(log)
 
@@ -155,18 +159,19 @@ def _local(trees: list[Worktree], fits) -> str:
 
 
 def _external(p, thread: dict, trees: list[Worktree], now: float) -> tuple[str, bool] | None:
-    """(原因, 成立)；沒有宣告是 None。宣告一定要有 head 與期限。"""
+    """(原因, 成立)；沒有宣告是 None。宣告一定要有 head 與期限。外人的留言不算。"""
+    said = [c for c in thread["comments"] if talk.trusted(p, c)]
     prefix = p.text("external_wait")
     rx = re.compile(r"\s*" + re.escape(prefix).replace("：", "[：:]"))
-    at = next((i for i in range(len(thread["comments"]) - 1, -1, -1) if rx.match(thread["comments"][i].get("body") or "")), None)
+    at = next((i for i in range(len(said) - 1, -1, -1) if rx.match(said[i].get("body") or "")), None)
     if at is None:
         return None
-    text = first_line(thread["comments"][at]["body"])
+    text = first_line(said[at]["body"])
     head = HEAD.search(text)
     due = re.search(re.escape(p.text("external_due")) + r" ?(\d{4}-\d{2}-\d{2} \d{2}:\d{2})", text)
     if not head or not due:
         return "等外部宣告沒有 head 或期限", False
-    for c in thread["comments"][at + 1:]:
+    for c in said[at + 1:]:
         if talk.is_type(p, c.get("body"), "question") or (talk.is_type(p, c.get("body"), "report") and not talk.marked(p, c.get("body"))):
             return "等外部宣告後又有提問或回報", False
     try:

@@ -47,6 +47,12 @@ def _rows(value, name: str) -> list[dict]:
     return value
 
 
+def _authored(comments) -> bool:
+    """讀得到留言，而且每則都有 GitHub 給的作者身分；缺了就不能判斷誰說的。"""
+    return isinstance(comments, list) and all(isinstance(c, dict) and isinstance(c.get("authorAssociation"), str) and c["authorAssociation"]
+                                              for c in comments)
+
+
 def _threads(rows: list[dict], name: str) -> list[dict]:
     out = []
     for row in rows:
@@ -55,7 +61,7 @@ def _threads(rows: list[dict], name: str) -> list[dict]:
         comments = row.get("comments")
         out.append({**row, "comments": comments if isinstance(comments, list) else [],
                     # 沒帶 comments 欄位或剛好滿一頁，都可能還有沒讀到的
-                    "comments_complete": isinstance(comments, list) and len(comments) < COMMENT_PAGE})
+                    "comments_complete": _authored(comments) and len(comments) < COMMENT_PAGE})
     return out
 
 
@@ -86,7 +92,7 @@ def build(files: dict, threads: list[Path], fetched_at: float) -> dict:
     for path in threads:
         row = read_json(path, "--thread ")
         one = _threads(_rows([row], "--thread"), "--thread")[0]
-        one["comments_complete"] = isinstance(row.get("comments"), list)
+        one["comments_complete"] = _authored(row.get("comments"))
         snap["threads"].append(one)
     return snap
 
