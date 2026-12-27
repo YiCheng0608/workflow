@@ -1,0 +1,194 @@
+{
+  "$doc": "預設規則；各鍵的意思見 references/config.md",
+  "name": "",
+  "project_id": "",
+  "data_dir_name": "",
+  "base_branch": "master",
+  "remote": "origin",
+  "timezone": "Asia/Taipei",
+  "github_repo": "",
+  "project_number": 0,
+  "governance_issue": 1,
+  "coordinator_mark": "<!-- dev-workflow:coordinator -->",
+  "strict": false,
+  "slots": 3,
+  "snapshot_max_age_minutes": 15,
+  "integration_branches": [],
+  "paths": {
+    "data_dir": null,
+    "task_dir": null,
+    "worktree_dir": null,
+    "release_dir": null,
+    "templates_dir": null,
+    "research_index": ".devflow/research/topics.json",
+    "official_data": null,
+    "backup_dir": null,
+    "evidence_dir": null
+  },
+  "dispatch": {
+    "backend": "orca",
+    "provider": "claude",
+    "host_min_gb": 8,
+    "remote_must_be_fresh_minutes": 15,
+    "launch_env": {
+      "$free": true,
+      "CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP": "1"
+    }
+  },
+  "agents": {
+    "$free": true,
+    "claude": {
+      "coordinator": {
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "engineer": {
+        "model": "opus",
+        "effort": "medium"
+      },
+      "review": {
+        "model": "opus",
+        "effort": "xhigh"
+      },
+      "launch": ["claude", "--model", "{model}", "--effort", "{effort}", "--settings", "{settings}"],
+      "coordinator_launch": ["claude", "--model", "{model}", "--effort", "{effort}", "--autocompact", "400k"]
+    },
+    "codex": {
+      "coordinator": {
+        "model": "",
+        "effort": "medium"
+      },
+      "engineer": {
+        "model": "",
+        "effort": "medium"
+      },
+      "review": {
+        "model": "",
+        "effort": "medium"
+      },
+      "launch": ["codex", "--model", "{model}", "-c", "model_reasoning_effort={effort}"],
+      "coordinator_launch": ["codex", "--model", "{model}", "-c", "model_reasoning_effort={effort}"]
+    }
+  },
+  "coordinator": {
+    "heartbeat_minutes": 60,
+    "max_compactions": 2,
+    "max_context_tokens": 320000,
+    "successor_minutes": 15
+  },
+  "monitor": {
+    "batch_minutes": 15,
+    "wake_retry_minutes": 10,
+    "stale_minutes": 60,
+    "engineer_waiting_minutes": 30,
+    "prompt_blocked_minutes": 10
+  },
+  "review": {
+    "required_checks": ["required", "pr"],
+    "base_ci_workflow": "CI",
+    "independent_review_label": "independent-review",
+    "high_risk_paths": [],
+    "product_paths": [],
+    "screenshot_paths": [],
+    "diff_exclude": ["*.lock", "*.lock.txt", "*-lock.yaml", "package-lock.json"],
+    "outbound_patterns": [],
+    "trusted_logins": [],
+    "big_pr_lines": 1500,
+    "big_pr_tokens": 30000,
+    "stale_memory_field": true,
+    "allow_base_merge_after_review": true
+  },
+  "research": {
+    "enabled": false,
+    "label": "research-loop",
+    "max_open": 2,
+    "list_issue": 0,
+    "stop_after_rounds": 2,
+    "no_topic_days": 7,
+    "max_per_round": 8,
+    "base_alpha": 0.025,
+    "correction_after": 20,
+    "base_t": 2.0,
+    "synonyms": {
+      "$free": true
+    },
+    "inputs": [],
+    "strong_words": ["證明有效", "確定有效", "策略有效", "穩定獲利"],
+    "min_days": {
+      "$free": true,
+      "exploration": 500,
+      "validation": 250
+    }
+  },
+  "lessons": {
+    "table": ""
+  },
+  "release": {
+    "tag_pattern": "v\\d+\\.\\d+\\.\\d+",
+    "deploy_command": [],
+    "rollback_command": [],
+    "blocking_jobs": [],
+    "forbidden_windows": [],
+    "forbidden_weekdays_only": false,
+    "needs_user_approval": false,
+    "backup_command": [],
+    "readback_command": [],
+    "schema_command": [],
+    "cleanup_command": []
+  },
+  "authorization": {
+    "actions": ["delete-official-data", "external-account", "payment", "external-operation"],
+    "valid_minutes": 60
+  },
+  "environment": {
+    "dispatch_quiet_windows": [],
+    "commitment_avoid_windows": [],
+    "weekday_only_words": [],
+    "exclusive_resources": {
+      "$free": true
+    },
+    "test_project_prefixes": ["t", "task-"]
+  },
+  "text": {
+    "question": "提問：",
+    "decision": "決定：",
+    "report": "回報：",
+    "review": "review：",
+    "promise": "統籌承諾：",
+    "first_time": "第一次：",
+    "not_synced": "本文：不同步",
+    "archive": "歸檔：",
+    "mergeable": "可合併，必修 0 項",
+    "external_wait": "回報：等外部",
+    "wait_reason": "等待理由：",
+    "wait_reason_blank": "<哪一種",
+    "echo_reports": ["回報：開工", "回報：收到"],
+    "issue_sections": ["目標", "範圍", "驗收條件", "依賴與注意"],
+    "issue_fields": ["包含：", "不做：", "依賴的任務／資料：", "驗證方式"],
+    "dependency_field": "依賴的任務／資料：",
+    "dependency_words": ["合併", "完成", "結案", "驗收"],
+    "task_sections": ["要做的事", "白名單", "驗證", "回報"],
+    "whitelist_section": "白名單",
+    "ac_count": "AC 共 {count} 條",
+    "wait_patterns": ["部署後[^，。；;\\n]{0,8}?(?:[0-9０-９一二兩三四五六七八九十百半幾NＮ]+ ?個?(?:交易日|週|周|天|日|月)|第[^，。；;\\n]{1,3}個?交易日)", "自然流量", "(?<![未不])滿 ?[0-9０-９一二兩三四五六七八九十百半幾NＮ]+ ?個?(?:交易日|週|周|天|日|月)"],
+    "wait_next_patterns": ["第一個交易日", "[下隔次]一?個?交易日"],
+    "strict_wait_patterns": ["(?:部署|上線)後[^，。；;\\n]{0,8}?(?:[0-9０-９一二兩三四五六七八九十百半幾NＮ]+ ?個?(?:交易日|工作日|週|周|天|日|月)|第[^，。；;\\n]{1,3}個?(?:交易|工作)日)", "自然流量", "(?<![未不])滿 ?[0-9０-９一二兩三四五六七八九十百半幾NＮ]+ ?個?(?:交易日|工作日|週|周|天|日|月)"],
+    "strict_wait_next_patterns": ["第一個(?:交易|工作)日", "[下隔次]一?個?(?:交易|工作)日"],
+    "wait_after_words": ["部署後", "上線後", "合併後", "讀回"],
+    "ac_results": "AC 逐條結果",
+    "memory_field": "會過期的記憶",
+    "must_fix": "必修 {count} 項",
+    "safe_because": "安全是因為",
+    "proof": "證明：",
+    "external_due": "預計",
+    "no_topic": "沒有可開的項目：",
+    "board_todo": "待辦",
+    "board_doing": "開發中",
+    "board_done": "完成",
+    "task_title": "[任務]",
+    "dispatch_notice": "請讀取任務檔 {task_file}（UTF-8），依其內容開工；開工留言回貼任務檔裡的 Issue 連結與 AC 數。",
+    "comment_notice": "請讀並處理：{url}",
+    "wake_notice": "有 {count} 個事件，請處理佇列。",
+    "prompt_marks": ["trust the contents", "Trust this", "trust this", "Adding a new directory", "Yes, add it", "one you trust", "Do you trust", "Would you like", "Sign in", "Review hooks", "Do you want to proceed?", "Enter to confirm", "Esc to cancel"]
+  }
+}

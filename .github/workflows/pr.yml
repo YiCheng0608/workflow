@@ -1,0 +1,32 @@
+# 照 .claude/skills/dev-workflow/assets/ci/github-pr.yml；job 名稱 pr 是 .devflow/workflow.json 的必要檢查。
+name: PR
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  pr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # 本文、label 與目標分支在執行時才讀，不用事件裡的：開 PR 與加 label 的兩個 run 誰先結束都一樣，重跑也不會用到舊內容。
+      # 比對目標分支目前的 HEAD，不用 base.sha：update-branch 之後 base.sha 仍是舊的，會把主線上別人的改動算進來。
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$REPO/pulls/$NUMBER" > "$RUNNER_TEMP/pr.json"
+          jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/body.md"
+          base=$(jq -r .base.ref "$RUNNER_TEMP/pr.json")
+          labels=$(jq -r '[.labels[].name] | join(",")' "$RUNNER_TEMP/pr.json")
+          python3 .claude/skills/dev-workflow/scripts/devflow.py pr-check \
+            --body-file "$RUNNER_TEMP/body.md" --base "refs/remotes/origin/$base" --labels "$labels"

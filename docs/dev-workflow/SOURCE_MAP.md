@@ -1,0 +1,143 @@
+# 來源對照
+
+來源是 stock-lab `master` 的 `dd808f12`（只讀，未修改；到 `e90bfafc` 為止，下列規則、腳本與 CI 都沒有再改）。「擋」欄：**命令**＝流程命令拒絕、**hook**＝代理工具呼叫前擋下、**CI**＝同一個命令在 CI 跑、**提醒**＝印「人工核對（不擋）」、只靠人遵守，`strict` 時才拒絕，逐項見[只靠人守的規則](#只靠人守的規則)。
+
+## stock-lab 規則
+
+| 規則 | 來源 | 這裡 | 擋 |
+| --- | --- | --- | --- |
+| 分流三類、高風險路徑 | `docs/WORKFLOW.md`「分流」、`tools/ci/stock_lab_checks.py` | `triage`；`intake.py` | 命令、CI |
+| Issue 欄位、3～5 條 AC、當日可驗收與等待理由 | `docs/templates/issue-task.md`、`tools/ops/commitments.py`（`waiting_ac`） | `issue-check`、`dispatch`；`intake.py` | 命令（當日驗不完）、提醒（其餘） |
+| 獨立 worktree、最新 base、任務檔、磁碟、確認框、送出不重送 | `tools/ops/dispatch.sh` | `dispatch`、`dispatch-send`；`dispatch.py` | 命令、hook（`--no-parent`） |
+| 並行 3 個、占不占名額、依賴 | `tools/ops/slots.py`、`docs/COORDINATOR.md` | `patrol`、`dispatch`；`slots.py` | 提醒 |
+| 共用檔案先協調 | `docs/WORKFLOW.md`「任務流程」3 | 白名單與實際改動比對；`dispatch.py` | 提醒 |
+| 唯一統籌、心跳、換手、退役 | `docs/COORDINATOR.md`、`tools/ops/take_over.sh`、`coordinator_lib.sh` | `coordinator …`；`coordinator.py` | 命令、hook |
+| 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
+| 統籌承諾 | `tools/ops/commitments.py`、`commit.sh` | `commit …`；`commitments.py` | 命令 |
+| 留言前綴、提問連決定、先留言後短訊 | `docs/WORKFLOW.md`「留言類型」、`tools/ops/comment.sh` | `comment`、`notify`、`questions`；`talk.py` | 提醒；出站檢查與統籌標記由命令、hook 擋 |
+| 回合結束要留言 | `tools/ops/turn_hook.cjs` | `hook`；`guard.py` | hook（提醒一次） |
+| PR 規則 a～g | `tools/ci/checks.py`（`pr_errors`） | `pr-check`；`review.py` | 命令、CI |
+| 大 PR 門檻、審查留言、獨立審查 | `docs/WORKFLOW.md`「Review 與合併」、`docs/templates/review-task.md` | `review-size`、`merge-check`；`review.py` | 命令 |
+| 審查後只有 update-branch 併入目標分支時沿用原審查 | 見[沿用審查的例外](#沿用審查的例外) | `merge-check`；`review.py`（`covers`）、`slots.py`（`only_base_merges`） | 命令 |
+| 只用 merge commit、必要檢查綠、主線紅先修 | 同上 | `merge-check`；`review.py`、`guard.py` | 命令、hook |
+| 結案前提、保護目錄、存證 | `tools/ops/close_task.sh` | `close`；`close.py` | 命令 |
+| 第二次編成檢查、先紅後綠 | `.claude/skills/encode-lesson` | `lesson …`；`lesson.py` | 命令（先紅後綠）、提醒（結案） |
+| 研究循環、查重複、重開、停手 | `.claude/skills/research-loop`、`tools/research/topic_index.py` | `research …`；`research.py` | 命令（查重複的 exit 碼）、提醒（登記） |
+| 判定版本、多重比較、驗證段一次、結論用字 | `docs/spec/evidence.md` | 同上 | 命令、提醒（登記輪次、結論用字） |
+| tag、部署時段、執行中 job、schema、讀回、回退、備份先新後舊 | `docs/RELEASE.md`、`tools/ops/deploy.sh` | `release …`；`release.py` | 命令、hook |
+| 強推、stash、clean、刪資料、compose、`.env`、管理 checkout、記憶目錄 | `tools/ops/agent_guard.cjs`、`stock_lab_guard.cjs`、`docs/GUARDRAILS.md` | `hook`；`guard.py`、`shell.py`、`remote.py`、`envfiles.py` | hook |
+
+環境值（時段、路徑、資源、job 名稱）都在 `assets/profiles/stock-lab.json`，預設是空的。
+
+## 統籌追加的要求
+
+| 要求 | 做法 |
+| --- | --- |
+| Skill 只寫流程與何時檢查 | [SKILL.md](../../.claude/skills/dev-workflow/SKILL.md) 與 `references/`；規則在程式與設定 |
+| 規則單一來源、可設定 | 設定鍵見 `references/config.md`；測試檢查每個鍵都有用到、手冊寫的鍵都存在 |
+| 平台差異列附錄 | `references/platforms.md` |
+| 換手後拒絕舊寫入 | 每個統籌寫入在鎖內核對現任；hook 擋退役 session 的所有工具 |
+| 承諾落盤與到期 | 只增不改的承諾檔；到期成為事件，未兌現每 24 小時再提醒 |
+| 處理完才推進游標 | 沒列出過、提問未回覆、承諾未兌現時 `events done` 提醒（stock-lab 的 `event_queue.py` 不查），`strict` 時拒絕；未回覆的提問與未兌現的承諾仍留在 `questions`、`commit list` |
+| 名額分開發、等合併、等外部 | 等外部要有 HEAD 與期限；過期或有新 commit 就重新占名額 |
+| 文件流程測試免 Issue、統籌可做小任務 | `triage` 第 2、3 類 |
+| CI、審查、合併同一 HEAD | CI 與合併鎖目前的 HEAD：`merge-check` 印的命令帶 `--match-head-commit`；hook 核對證據、HEAD、時效與 session。審查照使用者指定和 stock-lab 一樣，可以沿用到只多了 update-branch 的 HEAD |
+| 高風險獨審 | 沒有 `independent-review` label、或沒有涵蓋目前 HEAD 的統籌審查留言，不能合併；逐檔的「安全是因為…；證明：…」少了是提醒 |
+| 主線紅不得結案 | `close` 核對 merge commit 與主線最新 CI |
+| 本人直接授權 | `authorize grant` 只收互動終端機、照抄對象、限時、用一次；hook 擋代理執行 |
+| 清理前確認存證 | `close` 先驗 `SHA256SUMS` 與被引用的檔，過了才刪或印容器清理命令 |
+| 中斷先查落盤 | `recover`；事件文字也指向它 |
+| 完整查詢才判定不存在 | 到查詢上限、留言滿一頁、快照過期都是「未查完」 |
+
+## 沿用審查的例外
+
+使用者指定規則和 stock-lab 一樣，優先於統籌先前「新 HEAD 一律複核」的要求。stock-lab 有明確的例外：
+
+| stock-lab 原文位置 | 內容 |
+| --- | --- |
+| `docs/WORKFLOW.md:155`「合併」 | master 前進後以 `update-branch`（帶 `expected_head_sha`）併入 PR，「CI 重跑綠再合併」，沒有要求再審 |
+| `docs/ops/WORKFLOW_REFERENCE.md:96`「複核」 | 只看 `<上次 head>..<新 head>` 的 first-parent 非 merge commit，「update-branch 帶進來的 master 不算」 |
+| `docs/ops/COORDINATOR_REFERENCE.md:160`「只等合併」 | 最新審查可合併、必修 0 項，之後「只有 update-branch 的 merge commit（2 個 parent、committer 是 GitHub）」 |
+| `tools/ops/slots.py` 的 `merge_only` | 上一列的程式；`tests/dev-workflow/compare_stock_lab.py` 拿它逐種比對 |
+
+預設（`review.allow_base_merge_after_review: true`）：
+
+- 沿用：審查的 HEAD 之後，每個 first-parent commit 都是兩個 parent、committer 是 GitHub、併進來的 commit 在 PR 的目標分支上。高風險檔的獨立審查同樣沿用。
+- 仍要重審：多了一般 commit、在本機併主線、併了別的分支、GitHub 網頁上改檔、改寫過歷史。stock-lab 沒有放寬這些。
+- 不受例外影響：必要檢查要在目前的 HEAD 上綠，合併命令鎖目前的 HEAD，證據同時記下目前的 HEAD 與審查的 HEAD。
+
+設 `false`：HEAD 一變就要在新 HEAD 複核。
+
+已知限制和 stock-lab 相同：committer 名稱可以在本機偽造；在 GitHub 網頁上解衝突的 merge commit 也是 GitHub 提交，程式分不出來，手冊要求重審。
+
+## 只靠人守的規則
+
+使用者要求規則和 stock-lab 的實際執行方式一樣。stock-lab 沒有程式擋的，預設與 `stock-lab` 範本都印「人工核對（不擋）」後照做；人工責任不變。`strict: true` 才全部改成拒絕。
+
+判斷依據：先看 stock-lab 的腳本、hook、CI 會不會以非 0 結束，再看 `docs/GUARDRAILS.md` 的「強制手段」欄。
+
+| 只提醒的項目 | stock-lab 來源 | 為什麼算只靠人 |
+| --- | --- | --- |
+| Issue 不是 open、欄位沒填、不是 3～5 條、依賴未完成 | `AGENTS.md:33`、`docs/templates/issue-task.md` | `dispatch.sh` 只讀本文判斷等待字樣 |
+| 標題前綴 | `docs/WORKFLOW.md:20` | 沒有程式查 |
+| 換別的說法寫的等待（「上線後 3 天」） | `docs/GUARDRAILS.md:197`「抓不到」 | `waiting_ac` 不認 |
+| 任務檔的連結、AC 數、各節、沒填的欄位、白名單，以及放在 worktree 外 | `docs/templates/task-file.md` | `dispatch.sh` 只擋讀不到、空檔、目錄名的字元 |
+| 檔案衝突 | `AGENTS.md:40`、`docs/WORKFLOW.md`「任務流程」3 | 沒有程式查 |
+| 名額 | `docs/GUARDRAILS.md:192` | `patrol.sh` 只算給統籌看，不擋派工 |
+| 安靜時段 | `docs/COORDINATOR.md:41` | `dispatch.sh` 不查時段 |
+| 主線 CI 紅時派工 | `AGENTS.md:38` | `dispatch.sh` 不查 CI；合併與結案仍擋 |
+| 同一張單的第二個 worktree、base 不在清單 | `docs/WORKFLOW.md`「任務流程」 | `dispatch.sh` 只擋同名 branch 與讀不到的 base |
+| AC 只寫「通過」 | `docs/GUARDRAILS.md:15`「無（統籌 review…）」 | 規則 b 只查有沒有內容 |
+| 高風險檔的「安全是因為…；證明：…」 | `docs/GUARDRAILS.md:18`「無」 | 沒有程式查；label 由規則 d 擋 |
+| 留言類型、決定附提問連結、誰寫哪一種 | `docs/GUARDRAILS.md:182`「無」 | `comment.sh` 只做出站檢查 |
+| 先留言、短訊只傳連結 | `docs/WORKFLOW.md:56` | hook 不查 terminal 的內容 |
+| 承諾連到的留言、換手前補登記 | `docs/COORDINATOR.md:44` | `commit.sh`、`take_over.sh` 不查 |
+| 事件沒處理完就標記 | `tools/ops/event_queue.py`（`done`） | 直接推進游標 |
+| 結案時 Issue 還開著 | `tools/ops/close_task.sh` | 進整合分支時它自己關，不當成拒絕原因；這裡印命令 |
+| 沒勾的 AC 用別的寫法 | `tools/ops/commitments.py`（`uncovered_ac`） | 只認 `- [ ] AC-<n>` |
+| 第二次的錯誤還沒編成檢查、對照表沒更新 | `docs/GUARDRAILS.md:47`「無」 | `close_task.sh` 不查 |
+| tag 的名稱格式、annotated、在主線上、主線最新 CI | `docs/RELEASE.md:11`；`docs/ops/WORKFLOW_REFERENCE.md:137`「不要求是 master 的祖先」 | `deploy.sh` 只看字元、遠端與那個 commit 自己的 CI |
+| 登記重複或疑似的題目 | `docs/GUARDRAILS.md:76`「部分…沒跑不會被擋」 | `topic_index.py check` 的 exit 碼照舊，登記不擋 |
+| 固定參數、輪次順序與上限、停手後開新輪 | `docs/spec/evidence.md:60`、`:539` | 登記是改文件與索引，沒有程式查 |
+| 結論用字 | `docs/GUARDRAILS.md:77`「無」 | 試過逐句查，誤擋已核可的句子 |
+| 探索性回測的四節 | `docs/spec/evidence.md:68` | 沒有程式查 |
+| image 與 builder prune | `docs/WORKFLOW.md:59` | `agent_guard.cjs` 不擋 |
+| 讀不到的留言本文（沒設 `outbound_patterns` 時） | `tools/ops/agent_guard.cjs` | 只有出站檢查啟用時才擋 |
+
+PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照審查任務模板由人看。
+
+## 保留的關卡
+
+下面這些在 stock-lab 有一部分也只寫在文件或靠 GitHub 設定，但屬於授權、身分、CI、HEAD 或不可復原的動作，照任務要求不分模式一律拒絕：
+
+| 關卡 | stock-lab 的情形 |
+| --- | --- |
+| 合併前要有統籌的審查留言，涵蓋目前 HEAD、必修 0 項 | 由統籌遵守（`docs/WORKFLOW.md`「Review 與合併」） |
+| 高風險 PR 的 `independent-review` label | CI 規則 d |
+| 必要檢查綠、落後要先更新 | GitHub 的主線規則 |
+| 合併命令鎖 HEAD；hook 核對證據、時效與 session | 由統籌遵守 |
+| 主線紅不合併其他 PR、不結案 | 合併由統籌遵守（`docs/WORKFLOW.md:156`）；結案由 `close_task.sh` 擋 |
+| 本人在互動終端機授權付費、正式刪除、對外操作 | 由代理遵守 |
+| 只有現任統籌能寫入、不能冒用統籌標記、退役後全部停止 | hook 擋退役的 session，其餘由代理遵守 |
+| 刪資料、volume／system prune、改寫狀態檔、強推、動主線與 tag | hook 擋強推與刪資料；直接推主線、`gh api` 或 MCP 合併由代理遵守 |
+| 審查、決定、承諾的作者要是擁有者、成員或協作者 | `coordinator_json.py` 對部分查詢用 `author_association` 過濾 |
+| 沿用審查時重做一次合併比對內容 | 只看 commit 的兩個 parent 與 committer |
+| `--extra-dir` 的名稱要帶單號 | 只擋保護目錄 |
+| 部署前要有 `release check` 的證據、只回退到部署過的版本、備份先新後舊 | `deploy.sh` 與 `docs/RELEASE.md` |
+| 驗證段只跑一次、代號不重用、機制要在同義詞表、探索性回測要有統籌決定 | `docs/spec/evidence.md`；重跑或亂登記補不回來 |
+| 快照過期、留言或查詢不完整 | 完整查詢才判定「沒有」 |
+
+## 和 stock-lab 不同的地方
+
+| 項目 | 差異 |
+| --- | --- |
+| GitHub | stock-lab 的腳本自己呼叫 `gh`；這裡印命令，由代理執行後匯入結果 |
+| 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
+| 主線還沒有任何 workflow 檔 | stock-lab 沒有這種情形；這裡對主線 CI 改成提醒，讓第一個加入 CI 的 PR 能過 `merge-check`，PR 自己的檢查與審查照舊 |
+| `.env` 的規則 | 和 `agent_guard.cjs` 相同的擋法；登入檔只認 Codex 與 Claude 設定目錄裡的，不擋專案自己的 `auth.json` |
+| stock-lab 專屬的 hook 規則 | 沒有移植：heredoc 內文的反引號、`pr-assets` 分支、報價遮蔽、`smoke` 開頭的 compose project |
+| 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
+
+## 沒有移植
+
+常駐的事件 monitor 與排程看門狗、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。

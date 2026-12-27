@@ -1,0 +1,64 @@
+# 統籌
+
+同時只有一個。只派工、審查、合併、結案、發布與回覆；小任務可以自己做，一樣走 PR 與 CI。每次寫入都會核對你是不是現任。
+
+## 開始
+
+`D coordinator start --terminal <自己的 handle>`。已有在線統籌時會拒絕：請它處理，或由它換手。
+
+## 每一輪
+
+1. 跑 `D snapshot commands` 印的 gh 命令，各存成檔，再 `D snapshot import …`。
+2. `D events poll`，再 `D patrol [--compactions <次數>] [--context <token>]`。
+3. 依序處理：open PR 的 CI 與合併 → 未回覆的提問 → 治理單漏同步 → 名額空缺派工 → 卡住的背景工作。
+4. `D events list` 逐個處理；處理完才 `D events done <seq>`，游標才會前進；沒處理完就標記只會提醒，之後不再喚醒你。
+
+| patrol 的 exit | 做什麼 |
+| ---: | --- |
+| 0 | 沒有急事 |
+| 2 | 快照未查完，重新匯入 |
+| 10 | 換手（下節） |
+| 11 | 派工，見 [delivery](delivery.md) |
+| 12 | 把列出的決定寫進治理單本文，或在那則留言另起一行 `本文：不同步（<原因>）` |
+| 13 | 開研究單，見 [research](research.md) |
+
+工程師事件：`engineer_failed`、`engineer_ended` 先跑 `D recover <issue>`；`engineer_prompt_blocked` 請使用者去那個 terminal 選。
+
+## 留言
+
+`D comment <號> --role coordinator --body-file <檔>` 檢查並印出送出命令。印「人工核對（不擋）」就先改好再送。第一行固定：
+
+| 開頭 | 誰寫 | 接著 |
+| --- | --- | --- |
+| `提問：` | 工程師 | 統籌回 `決定：`，附那則提問的留言連結 |
+| `決定：` | 統籌 | 工程師照做 |
+| `回報：` | 工程師 | 不用動作 |
+| `review：` | 統籌、獨立審查 | 有必修就修 |
+| `統籌承諾：` | 統籌 | 日後兌現 |
+
+一則只放一種。先留言，再讀對方畫面（`orca terminal read --screen --json`），用 `D notify --url <留言連結>` 取得短訊命令；短訊只有連結，內容以留言為準。
+
+## 承諾
+
+答應日後做的事：先留 `統籌承諾：`，再 `D commit add --due <時間或 none> --url <那則留言> --text <事>`；`none` 又沒有 `--after` 時要加 `--wait-reason <hardware、source 或 forward>`。做完留言並 `D commit done <id> --url …`。到期會變成事件，不必另排提醒。一張單一則，要改用 `--replaces`。
+
+只等外部時點的任務不占名額，但要有期限：在 Issue 留 ``回報：等外部（head `<sha>`）：<事件>，預計 <YYYY-MM-DD HH:MM>``。過期、又有 commit 或提問就重新占名額。
+
+## 需要使用者的事
+
+範圍內的取捨先照建議做，在治理單留 `決定：`。來源與付費、刪正式資料、外部帳戶、對外操作：在治理單寫清楚問題與建議並標「待使用者」，先做不受影響的工作，等本人 `D authorize grant`。動作前用 `D authorize use` 取用，一次一個對象。
+
+## 換手
+
+條件：patrol 印 exit 10、自己發現回答對不上 Issue 與文件，或使用者要求。
+
+1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令開新 session。
+2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。
+3. 新統籌讀舊畫面與沒送出的草稿，有使用者交代就補到治理單，再關掉舊 terminal。
+4. 沒接上：舊統籌 `D coordinator abort`。
+
+舊 session 之後每個寫入都會被拒，裝了 hook 時連其他工具也擋。
+
+## 記憶
+
+只有統籌與使用者改代理的記憶。結案時照 PR 的「會過期的記憶」改，並同步索引。

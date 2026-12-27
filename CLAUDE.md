@@ -19,6 +19,7 @@
 - `.claude/skills/` — Claude Code 用,是 skill 樹的**唯一實體**。
 - `.agents/skills/` — Codex / 其他 agent 用,是指向 `../.claude/skills` 的 **symlink**(`.agents/skills -> ../.claude/skills`)。**兩 runtime 共用同一份:改 `.claude/skills/` 即同時改了兩邊,沒有「另一邊要同步」這回事。**
 - 單一 skill 的版面:`SKILL.md`(契約)＋ `references/`(SKILL.md 卸下的細節層,以及 orchestrator 的 manifest 結構範本;引擎 `cli.js`/`decide.js` 全程不讀)＋ `scripts/`(只有 orchestrator 有的引擎程式)。
+- `.claude/skills/dev-workflow/` — 獨立的 Issue／PR 開發流程 skill,不屬於上述引擎;`scripts/` 是它自己的 Python 工具。測試在 `tests/dev-workflow/`,文件在 `docs/dev-workflow/`,本 repo 的設定在 `.devflow/`。
 
 ## 常用指令
 
@@ -26,6 +27,7 @@
   - `node .claude/skills/orchestrator/scripts/cli.test.js`
   - `node .claude/skills/orchestrator/scripts/decide.test.js`
 - 改過 `cli.js` / `decide.js`:先 `node --check` 過語法,再跑上面兩支 test。(skills 樹是單一實體、`.agents/skills` 為 symlink,改完即兩 runtime 生效,無需另行同步。)
+- dev-workflow 測試(Python 3.9 以上,約兩分鐘):`python3 -B tests/dev-workflow/run.py`;可加名稱片段只跑一部分,例如 `test_delivery`。
 
 ## 改 / 新增 skill 的鐵則
 

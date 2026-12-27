@@ -1,0 +1,32 @@
+{
+  "name": "workflow",
+  "project_id": "c1b8abb0-4724-4837-9059-f94ba7974711",
+  "github_repo": "YiCheng0608/workflow",
+  "base_branch": "master",
+  "governance_issue": 0,
+  "review": {
+    "required_checks": [
+      "required",
+      "pr"
+    ],
+    "base_ci_workflow": "CI",
+    "high_risk_paths": [
+      ".github/workflows/",
+      ".devflow/workflow.json",
+      ".claude/settings.json",
+      ".codex/hooks.json",
+      ".claude/skills/dev-workflow/scripts/",
+      ".claude/skills/dev-workflow/assets/"
+    ],
+    "product_paths": [
+      ".claude/skills/",
+      "install.sh",
+      "!*.test.*"
+    ],
+    "outbound_patterns": [
+      "(?:/Users|/home|/private/tmp)/[A-Za-z0-9_.-]+",
+      "gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}",
+      "[A-Za-z0-9_.+-]+@(?!users\\.noreply\\.github\\.com|example\\.com)[A-Za-z0-9-]+\\.[A-Za-z]{2,}"
+    ]
+  }
+}
