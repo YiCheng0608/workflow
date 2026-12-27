@@ -1,0 +1,279 @@
+"""設定：assets/workflow.default.json 是預設規則，專案的 workflow.json 覆寫，workflow.local.json
+只放這台機器的 paths 與 tools。不認得的鍵是錯誤，免得拼錯的鍵默默變回預設。"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import uuid
+from pathlib import Path
+
+from . import paths
+from .util import REFUSED, SETUP, DevflowError, read_json, write_json, zone
+
+OWNER_FILE = "project.json"
+_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
+_NAME = re.compile(r"[^\s/\\:*?\"<>|\x00-\x1f][^/\\:*?\"<>|\x00-\x1f]*")
+_REF = re.compile(r"(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+")
+
+
+def _defaults() -> dict:
+    return read_json(paths.skill_root() / "assets" / "workflow.default.json", "預設設定")
+
+
+def _merge(base: dict, over: dict, where: str, trail: str = "") -> dict:
+    out = copy.deepcopy(base)
+    for key, value in over.items():
+        if key.startswith("$"):
+            continue
+        name = f"{trail}{key}"
+        if key not in base:
+            raise DevflowError(f"{where}：不認得的鍵 {name}", SETUP)
+        old = base[key]
+        if isinstance(old, dict) and "$free" not in old:
+            if not isinstance(value, dict):
+                raise DevflowError(f"{where}：{name} 要是物件", SETUP)
+            out[key] = _merge(old, value, where, name + ".")
+            continue
+        if old is not None and value is not None:
+            kind = (int, float) if isinstance(old, float) else type(old)
+            same = isinstance(value, kind) and isinstance(value, bool) == isinstance(old, bool)
+            if not same:
+                raise DevflowError(f"{where}：{name} 型別不對，要是 {type(old).__name__}", SETUP)
+        elif value is None and old is not None:
+            raise DevflowError(f"{where}：{name} 不能是 null", SETUP)
+        out[key] = copy.deepcopy(value)
+    return out
+
+
+def _strip(value):
+    """拿掉 $ 開頭的註記鍵。"""
+    if isinstance(value, dict):
+        return {k: _strip(v) for k, v in value.items() if not k.startswith("$")}
+    return value
+
+
+def _bad_window(w) -> bool:
+    return not (
+        isinstance(w, list) and len(w) == 2 and all(isinstance(t, str) and _TIME.fullmatch(t) for t in w)
+        and w[0] < w[1]
+    )
+
+
+def _strings(value) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def check(data: dict, where: str) -> None:
+    def fail(text: str):
+        raise DevflowError(f"{where}：{text}", SETUP)
+
+    for key in ("name", "data_dir_name"):
+        if data[key] and (not _NAME.fullmatch(data[key]) or data[key] in (".", "..")):
+            fail(f"{key} 要是單一名稱，不含路徑分隔字：{data[key]}")
+    if not _REF.fullmatch(data["base_branch"]) or not _REF.fullmatch(data["remote"]):
+        fail("base_branch 與 remote 要是 Git 名稱")
+    for key in ("slots", "snapshot_max_age_minutes"):
+        if data[key] < 1:
+            fail(f"{key} 要是正整數")
+    for key in ("dispatch_quiet_windows", "commitment_avoid_windows"):
+        if any(_bad_window(w) for w in data["environment"][key]):
+            fail(f'environment.{key} 的每一項要是 ["HH:MM", "HH:MM"]，開始早於結束')
+    for w in data["release"]["forbidden_windows"]:
+        if _bad_window(w):
+            fail('release.forbidden_windows 的每一項要是 ["HH:MM", "HH:MM"]')
+    for section, key in (
+        ("review", "required_checks"), ("review", "high_risk_paths"), ("review", "product_paths"),
+        ("review", "screenshot_paths"), ("review", "diff_exclude"), ("review", "outbound_patterns"),
+        ("release", "deploy_command"), ("release", "rollback_command"), ("release", "backup_command"),
+        ("release", "readback_command"), ("release", "schema_command"), ("release", "cleanup_command"),
+        ("release", "blocking_jobs"), ("authorization", "actions"), ("text", "prompt_marks"),
+        ("text", "echo_reports"), ("text", "issue_sections"), ("text", "issue_fields"), ("text", "task_sections"),
+        ("text", "dependency_words"), ("text", "wait_patterns"), ("text", "wait_next_patterns"), ("text", "strict_wait_patterns"),
+        ("text", "strict_wait_next_patterns"), ("text", "wait_after_words"), ("environment", "weekday_only_words"), ("environment", "test_project_prefixes"),
+        ("research", "inputs"), ("research", "strong_words"),
+    ):
+        if not _strings(data[section][key]):
+            fail(f"{section}.{key} 要是字串陣列")
+    if not data["review"]["required_checks"]:
+        fail("review.required_checks 不能是空的：沒有必要檢查就沒有 CI 證據")
+    for pattern in data["review"]["outbound_patterns"]:
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            fail(f"review.outbound_patterns 的 {pattern} 不是有效的樣式（{e}）")
+    for key in ("wait_patterns", "wait_next_patterns", "strict_wait_patterns", "strict_wait_next_patterns"):
+        for pattern in data["text"][key]:
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                fail(f"text.{key} 的 {pattern} 不是有效的樣式（{e}）")
+    if data["dispatch"]["provider"] not in data["agents"]:
+        fail(f"dispatch.provider 沒有列在 agents：{data['dispatch']['provider']}")
+    if any(not v.strip() for k, v in data["text"].items() if isinstance(v, str)):
+        fail("text 的每個值都不能是空的")
+    if data["dispatch"]["backend"] not in ("orca", "git"):
+        fail("dispatch.backend 只收 orca 或 git")
+    if not data["coordinator_mark"].startswith("<!--") or "\n" in data["coordinator_mark"]:
+        fail("coordinator_mark 要是單行 HTML 註解")
+    for name, spec in data["environment"]["exclusive_resources"].items():
+        if name != "$free" and not (isinstance(spec, dict) and isinstance(spec.get("label"), str)
+                                    and _strings(spec.get("conflicts", []))):
+            fail(f'environment.exclusive_resources.{name} 要是 {{"label": "…", "conflicts": […]}}')
+    for key, value in data["paths"].items():
+        if value is not None and paths.is_absolute(value):
+            fail(
+                f"paths.{key} 不能寫絕對路徑或 ~：{value}。相對專案根目錄寫，或用 ${{環境變數}}；"
+                f"只屬於這台機器的寫進 {paths.LOCAL}"
+            )
+
+
+class Project:
+    """一個專案的設定與位置；路徑都在這裡取得。"""
+
+    def __init__(self, root: Path, environ=None):
+        self.env = os.environ if environ is None else environ
+        self.root = root
+        self.main = paths.primary(root)
+        self.config_path = root / paths.CONFIG_DIR / paths.CONFIG
+        defaults = _defaults()
+        self.configured = self.config_path.is_file()
+        shared = read_json(self.config_path, "專案設定") if self.configured else {}
+        if not isinstance(shared, dict):
+            raise DevflowError(f"{self.config_path}：最外層要是物件", SETUP)
+        data = _merge(defaults, shared, str(self.config_path))
+        check(data, str(self.config_path))
+        self.local = self._local()
+        self.data = _strip(data)
+        self.name = data["name"] or root.name
+        self.tz = zone(data["timezone"])
+
+    def _local(self) -> dict:
+        path = self.root / paths.CONFIG_DIR / paths.LOCAL
+        if not path.is_file():  # 不進 Git，所以只在管理 checkout 有
+            path = self.main / paths.CONFIG_DIR / paths.LOCAL
+        if not path.is_file():
+            return {"paths": {}, "tools": {}}
+        raw = read_json(path, "本機設定")
+        if not isinstance(raw, dict) or set(raw) - {"paths", "tools"}:
+            raise DevflowError(f"{path}：只收 paths 與 tools", SETUP)
+        known = _defaults()["paths"]
+        out = {"paths": raw.get("paths", {}), "tools": raw.get("tools", {})}
+        for key, value in (*out["paths"].items(), *out["tools"].items()):
+            if not isinstance(value, str) or not value:
+                raise DevflowError(f"{path}：{key} 要是非空字串", SETUP)
+        if unknown := set(out["paths"]) - set(known):
+            raise DevflowError(f"{path}：不認得的 paths.{'、'.join(sorted(unknown))}", SETUP)
+        return out
+
+    def __getitem__(self, key: str):
+        return self.data[key]
+
+    def path(self, key: str) -> Path | None:
+        """paths.<key>：環境變數、本機設定、專案設定；都沒有是 None。"""
+        raw = (
+            self.env.get("DEVFLOW_" + key.upper())
+            or self.local["paths"].get(key)
+            or self.data["paths"][key]
+        )
+        base = self.root if key in ("research_index", "templates_dir") else self.main
+        return paths.expand(raw, base, self.env) if raw else None
+
+    @property
+    def data_dir(self) -> Path:
+        found = self.path("data_dir")
+        return found or paths.home(self.env) / (self.data["data_dir_name"] or f"{self.name}-data")
+
+    @property
+    def logs(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def task_root(self) -> Path:
+        """worktree 外的任務暫存 <task_root>/t<issue>。"""
+        return self.path("task_dir") or paths.home(self.env)
+
+    @property
+    def evidence_dir(self) -> Path:
+        return self.path("evidence_dir") or self.data_dir / "evidence"
+
+    @property
+    def base_ref(self) -> str:
+        return f"{self.data['remote']}/{self.data['base_branch']}"
+
+    def text(self, key: str):
+        return self.data["text"][key]
+
+    @property
+    def worktree_root(self) -> Path:
+        """git backend 建 worktree 的位置；預設是管理 checkout 旁邊的 <目錄名>-worktrees。"""
+        found = self.path("worktree_dir")
+        if found:
+            return found
+        main = paths.main_checkout(self.root, self.tool("git"))
+        return main.parent / f"{main.name}-worktrees"
+
+    def tool(self, name: str, required: bool = True) -> str | None:
+        find = paths.need_tool if required else paths.find_tool
+        return find(name, self.main, self.local["tools"], self.env)
+
+    def claim(self) -> Path:
+        """寫狀態之前呼叫：資料目錄屬於這個專案才回傳 logs。兩個同名專案不會共用佇列與承諾。"""
+        if not self.configured:
+            raise DevflowError(f"{self.root} 還沒有設定，先跑 devflow.py init", SETUP)
+        data = self.data_dir
+        if any(paths.overlaps(Path(os.path.realpath(data)), x.resolve()) for x in (self.root, self.main)):
+            raise DevflowError(f"資料目錄不能在專案裡面或包住專案：{data}", SETUP)
+        mine = self.data["project_id"]
+        if not mine:
+            raise DevflowError(f"{self.config_path} 沒有 project_id，跑 devflow.py init 補上", SETUP)
+        owner = data / OWNER_FILE
+        if owner.is_file():
+            theirs = read_json(owner, "資料目錄的歸屬檔")
+            if not isinstance(theirs, dict) or theirs.get("project_id") != mine:
+                raise DevflowError(
+                    f"資料目錄 {data} 屬於另一個專案（{owner}）；改 data_dir_name 或 DEVFLOW_DATA_DIR",
+                    REFUSED,
+                )
+        else:
+            write_json(owner, {"project_id": mine, "name": self.name})
+        self.logs.mkdir(parents=True, exist_ok=True)
+        return self.logs
+
+    def digest(self) -> str:
+        """影響判定的設定內容，寫進證據讓換了設定的舊證據看得出來。"""
+        return hashlib.sha256(json.dumps(self.data, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def init(root: Path, profile: str | None, name: str | None) -> list[str]:
+    """建 .devflow/workflow.json；已有的不覆寫，只補 project_id。"""
+    path = root / paths.CONFIG_DIR / paths.CONFIG
+    done = []
+    if path.is_file():
+        data = read_json(path, "專案設定")
+        if not data.get("project_id"):
+            data["project_id"] = str(uuid.uuid4())
+            write_json(path, data)
+            done.append(f"補上 project_id：{path}")
+        else:
+            done.append(f"已有設定，未改：{path}")
+    else:
+        data = {}
+        if profile:
+            source = paths.skill_root() / "assets" / "profiles" / f"{profile}.json"
+            if not source.is_file():
+                names = "、".join(p.stem for p in sorted(source.parent.glob("*.json")))
+                raise DevflowError(f"沒有設定範本 {profile}；有：{names}", SETUP)
+            data = read_json(source, "設定範本")
+        data = {**data, "name": name or data.get("name") or root.name, "project_id": str(uuid.uuid4())}
+        check(_merge(_defaults(), data, str(path)), str(path))
+        write_json(path, data)
+        done.append(f"建立 {path}")
+    ignore = path.parent / ".gitignore"
+    if not ignore.exists():
+        ignore.write_text(paths.LOCAL + "\n", encoding="utf-8")
+        done.append(f"建立 {ignore}（{paths.LOCAL} 不進 Git）")
+    return done

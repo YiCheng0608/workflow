@@ -1,0 +1,51 @@
+name: CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [master]
+  push:
+    branches: [master]
+permissions:
+  contents: read
+concurrency:
+  # PR 共用一組，新的取消舊的；master 每個 commit 自成一組，都跑完。
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  dev-workflow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -B tests/dev-workflow/run.py
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: node .claude/skills/orchestrator/scripts/cli.test.js
+      - run: node .claude/skills/orchestrator/scripts/decide.test.js
+      - run: bash -n install.sh
+  required:
+    if: always()
+    needs: [dev-workflow, engine]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          DEV_WORKFLOW: ${{ needs.dev-workflow.result }}
+          ENGINE: ${{ needs.engine.result }}
+        run: |
+          echo "dev-workflow=$DEV_WORKFLOW engine=$ENGINE"
+          test "$DEV_WORKFLOW" = success && test "$ENGINE" = success

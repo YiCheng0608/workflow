@@ -1,0 +1,32 @@
+{
+  "$doc": "stock-lab 的環境值，抄自該專案 tools/ops/workflow.json、commitments.py、stock_lab_checks.py、RELEASE.md；給 stock-lab 自己或環境相近的專案當起點",
+  "name": "stock-lab",
+  "data_dir_name": "stock-lab-data",
+  "github_repo": "YiCheng0608/stock-lab",
+  "project_number": 1,
+  "governance_issue": 1,
+  "coordinator_mark": "<!-- stock-lab:coordinator -->",
+  "review": {
+    "high_risk_paths": ["backend/alembic/", "backend/app/migrations.py", "backend/app/migration_revisions.py", "backend/app/indicators.py", "backend/worker/", "tools/ops/", "tools/*.ps1"],
+    "product_paths": ["backend/app/", "backend/worker/", "backend/alembic/", "backend/data/", "frontend/src/", "!*.test.*"],
+    "screenshot_paths": ["frontend/src/", "!*.test.*"],
+    "diff_exclude": ["frontend/pnpm-lock.yaml", "*.lock.txt", "backend/tests/fixtures/", "tools/verify/fixture_candidates.json"]
+  },
+  "research": {"enabled": true, "list_issue": 1314},
+  "lessons": {"table": "docs/GUARDRAILS.md"},
+  "release": {
+    "blocking_jobs": ["daily", "news", "watchdog", "statements"],
+    "forbidden_windows": [["08:10", "08:50"]],
+    "forbidden_weekdays_only": true
+  },
+  "environment": {
+    "dispatch_quiet_windows": [["21:30", "23:30"]],
+    "commitment_avoid_windows": [["08:15", "08:50"], ["21:15", "23:30"]],
+    "weekday_only_words": ["daily", "adr", "night", "preopen", "premarket-ai", "ai-list", "ai-short", "notify", "intraday", "premarket", "盤中", "開盤", "早盤", "夜盤"],
+    "exclusive_resources": {
+      "research-db": {"label": "研究 DB 寫入", "conflicts": []},
+      "prod-copy": {"label": "正式 DB 副本", "conflicts": []},
+      "quiet-docker": {"label": "安靜的 Docker（沒有正式環境以外的容器）", "conflicts": ["research-db", "prod-copy"]}
+    }
+  }
+}

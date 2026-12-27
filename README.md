@@ -32,12 +32,18 @@
 │       ├── worktree-setup/
 │       ├── runtime-preflight/
 │       ├── auto-commit/
-│       └── worktree-teardown/
+│       ├── worktree-teardown/
+│       └── dev-workflow/    # 獨立的 Issue／PR 開發流程,不經引擎
 ├── .agents/
 │   └── skills -> ../.claude/skills   # Codex / 其他 runtime 共用同一份
+├── .devflow/            # dev-workflow 在本 repo 的設定
+├── .github/workflows/   # CI(測試)與 PR(PR 內容檢查)
+├── tests/
+│   └── dev-workflow/    # dev-workflow 的測試
 └── docs/
-    └── design-notes/
-        └── generic-recursive-task-engine.md
+    ├── design-notes/
+    │   └── generic-recursive-task-engine.md
+    └── dev-workflow/    # 來源對照與測試證據
 ```
 
 ## 安裝
@@ -81,6 +87,15 @@ symlink 指向本 clone,不存在第二份要同步的拷貝。其他行為:
 | `runtime-preflight` | 測試前準備 worktree 內 runtime 依賴投影;只共享安全的 cache / store。 |
 | `auto-commit` | 在當前分支建立本地 Conventional Commit;過程紀錄發 `journal/<scope>`。 |
 | `worktree-teardown` | 安全移除隔離 worktree;有未提交工作即拒絕。 |
+| `dev-workflow` | 獨立於引擎的 Issue／PR 開發流程;派工、審查、合併、結案、發布的檢查。 |
+
+## dev-workflow
+
+`dev-workflow` 管 Issue 到發布的開發流程:一個統籌、多個工程師 session,用 GitHub Issue／PR 交接,由命令與 hook 檢查派工、審查、合併、結案與發布。需要 Python 3.9 以上與 git。
+
+- **和 `task-flow` 的差別**:`task-flow` 在本地把一個需求跑完(intake → 人類 gate → worker / reviewer → 本地 commit),不碰 remote;`dev-workflow` 管多張 Issue、多個 session 的協作與 PR 合併。兩者互不呼叫。
+- **安裝**:上面的 `install.sh` 會一併連結;只裝這一個、要獨立拷貝時用 `python3 .claude/skills/dev-workflow/scripts/devflow.py install --target claude-user`(同一位置擇一)。接著照[安裝與設定](.claude/skills/dev-workflow/references/setup.md)在專案裡初始化。
+- **文件**:[SKILL.md](.claude/skills/dev-workflow/SKILL.md)、[來源對照](docs/dev-workflow/SOURCE_MAP.md)、[測試證據](docs/dev-workflow/TEST_EVIDENCE.md)。
 
 ## 測試
 
@@ -89,6 +104,12 @@ symlink 指向本 clone,不存在第二份要同步的拷貝。其他行為:
 ```sh
 node .claude/skills/orchestrator/scripts/cli.test.js
 node .claude/skills/orchestrator/scripts/decide.test.js
+```
+
+dev-workflow 的測試只用 Python 標準庫(可加測試名稱片段只跑一部分):
+
+```sh
+python3 -B tests/dev-workflow/run.py
 ```
 
 改過 `cli.js` / `decide.js`:先 `node --check` 過語法,再跑上面兩支。CLI 的完整介面與使用約束見 `orchestrator/SKILL.md`;修改或新增 skill 的規則見 [CLAUDE.md](CLAUDE.md)。
