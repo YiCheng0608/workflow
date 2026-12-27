@@ -2,7 +2,7 @@
 
 ## 結案
 
-1. 合併後 `git fetch`、更新快照，等主線在 merge commit 上綠。紅的先修，不能結案。
+1. 合併後 `git fetch`、更新快照，等主線在 merge commit 上綠。紅的先修，不能結案；修它的 PR 用同一張單的 `task/<issue>-…` 分支，修好後各 worktree 都以 `D close <issue> --slug <slug> --pr <修好的 PR>` 結案，因為原本那個 merge commit 的 CI 會一直是紅的。
 2. 照 PR 證據勾 Issue 的 AC。留到之後的 AC 要有寫出 `AC-<n>` 的統籌承諾。
 3. 在管理 checkout 跑 `D close <issue> [--extra-dir <PR 寫的暫存目錄>]…`：只檢查，列出會刪什麼。
 4. 說有被引用的檔時，照原名搬到存證目錄 `<evidence>/<issue>/` 並寫 `SHA256SUMS`。真的不留才用 `--no-evidence-needed <理由>`。

@@ -40,7 +40,7 @@
 
 ## 承諾
 
-答應日後做的事：先留 `統籌承諾：`，再 `D commit add --due <時間或 none> --url <那則留言> --text <事>`。做完留言並 `D commit done <id> --url …`。到期會變成事件，不必另排提醒。一張單一則，要改用 `--replaces`。
+答應日後做的事：先留 `統籌承諾：`，再 `D commit add --due <時間或 none> --url <那則留言> --text <事>`；`none` 又沒有 `--after` 時要加 `--wait-reason <hardware、source 或 forward>`。做完留言並 `D commit done <id> --url …`。到期會變成事件，不必另排提醒。一張單一則，要改用 `--replaces`。
 
 只等外部時點的任務不占名額，但要有期限：在 Issue 留 ``回報：等外部（head `<sha>`）：<事件>，預計 <YYYY-MM-DD HH:MM>``。過期、又有 commit 或提問就重新占名額。
 

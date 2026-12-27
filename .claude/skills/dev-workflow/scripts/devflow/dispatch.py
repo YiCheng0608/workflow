@@ -15,11 +15,24 @@ from . import coordinator, intake, paths, slots, snapshot, talk
 from .util import OK, PARTIAL, REFUSED, USAGE, DevflowError, by_hand, iso, read_json, remind, run, write_json
 
 
+def _no_workflows(p, branch: str) -> bool:
+    """剛 fetch 的 base 上確定沒有任何 GitHub workflow 檔；fetch 太舊、最近一次沒抓 base、讀不到都不算確定。"""
+    age = fetched_minutes(p)
+    sha = slots.git(p, "rev-parse", "--verify", "--quiet", f"refs/remotes/{p['remote']}/{branch}^{{commit}}", check=False)
+    if not sha or age is None or age > p["dispatch"]["remote_must_be_fresh_minutes"]:
+        return False
+    if not re.search(rf"^{sha}\t.*\tbranch '{re.escape(branch)}' of ", fetch_head(p).read_text(encoding="utf-8"), re.M):
+        return False
+    return not slots.git(p, "ls-tree", "-r", "--full-tree", "--name-only", sha, "--", ".github/workflows/")
+
+
 def base_ci(p, snap, branch: str) -> tuple[str, dict | None]:
-    """base 最新一次 push CI：green、red、pending、unread。"""
+    """base 最新一次 push CI：green、red、pending、unread；none 是 base 上還沒有任何 workflow 檔，不可能有 run。"""
     rows = [r for r in snap.doc.get("runs", []) if r.get("headBranch", branch) == branch]
-    if snap.problem or "runs" not in snap.doc or not rows:
+    if snap.problem or "runs" not in snap.doc:
         return "unread", None
+    if not rows:
+        return ("none" if _no_workflows(p, branch) else "unread"), None
     last = max(rows, key=lambda r: r.get("databaseId") or 0)
     if (last.get("status") or "").lower() != "completed":
         done = [r for r in rows if (r.get("status") or "").lower() == "completed"]
@@ -58,11 +71,14 @@ def conflicts(p, logs, number: int, mine: list[str]) -> list[str]:
     return out
 
 
-def fetched_minutes(p, now: float) -> float | None:
+def fetch_head(p) -> Path:
     path = Path(slots.git(p, "rev-parse", "--git-path", "FETCH_HEAD"))
-    path = path if path.is_absolute() else p.root / path
+    return path if path.is_absolute() else p.root / path
+
+
+def fetched_minutes(p) -> float | None:
     try:
-        return (time.time() - path.stat().st_mtime) / 60
+        return (time.time() - fetch_head(p).stat().st_mtime) / 60
     except OSError:
         return None
 
@@ -116,7 +132,9 @@ def preflight(p, args, logs) -> dict:
         soft.append(f"{p['base_branch']} 的 CI 是紅的，先修；修它的任務加 --fixes-base-ci")
     if ci == "unread":
         soft.append(f"{p['base_branch']} 的 CI 未查完")
-    age = fetched_minutes(p, args.now)
+    if ci == "none":
+        soft.append(f"{p['base_branch']} 還沒有 CI workflow，沒有主線 CI 可看")
+    age = fetched_minutes(p)
     limit = p["dispatch"]["remote_must_be_fresh_minutes"]
     if age is None or age > limit:
         out.append(f"{limit} 分鐘內沒有 fetch：先跑 git fetch {p['remote']}")

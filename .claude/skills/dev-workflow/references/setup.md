@@ -15,7 +15,7 @@
 3. 改 `.devflow/workflow.json`，至少設 `github_repo`、`base_branch`、`review.required_checks`、`review.product_paths`、`review.high_risk_paths`。各鍵見 [config](config.md)。
 4. `D doctor`：印出每個解析到的位置與問題，exit 0 才算好。
 5. `D hook-config --provider claude --scope project`：把輸出併進 `.claude/settings.json`（Codex 是 `.codex/hooks.json`）。沒裝 hook 時，合併、強推、刪資料這些關卡只剩文件。
-6. 把 [CI 範例](../assets/ci/github-pr.yml)接進專案，並在 GitHub 的主線規則要求 `review.required_checks`、只收 merge commit、禁止強推。這一步是對外操作，由使用者決定。
+6. 把 [CI 範例](../assets/ci/github-pr.yml)接進專案，並在 GitHub 的主線規則要求 `review.required_checks`、只收 merge commit、禁止強推。這一步是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時 `snapshot commands` 印的 `gh run list` 會失敗，匯入時不給 `--runs`，檢查前先跑一次完整的 `git fetch`。
 
 ## 位置怎麼找
 

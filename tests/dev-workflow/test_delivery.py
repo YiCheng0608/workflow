@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import os
 import sys
+import time
 
 from flow import AC3, Flow, body
 
@@ -101,10 +103,19 @@ class Dispatch(Flow):
         self.fails("不是 [任務] 開頭", "「目標」", "#6（本文）", "要寫「AC 共 1 條」", "CI 是紅的")
 
     def test_a_closed_issue_or_an_unknown_base_ci_is_a_reminder(self):
+        self.commit(".github/workflows/ci.yml", "name: CI\n")
+        self.git("push", "-q", "origin", "master")
+        self.git("fetch", "-q", "origin")
         self.gh["issues"] = [self.issue(5, state="CLOSED")]
         self.gh["runs"] = []
         self.snap()
         self.fails("不是 open", "CI 未查完")
+
+    def test_a_base_without_any_workflow_is_a_reminder(self):
+        self.gh["issues"] = [self.issue(5)]
+        self.gh["runs"] = []
+        self.snap()
+        self.fails("master 還沒有 CI workflow")
 
     def test_a_base_nobody_listed_is_a_reminder(self):
         self.git("push", "-q", "origin", "master:feat/big")
@@ -415,6 +426,37 @@ class Merge(ReadyPR):
         self.merge(1)
         self.assertIn("先修主線", self.err)
         self.merge(0, "--fixes-base-ci")
+
+    def test_the_pr_that_adds_the_first_ci_can_pass(self):
+        self.gh["runs"] = []
+        self.assertIn("人工核對（不擋）：master 還沒有 CI workflow", self.merge())
+        self.one["statusCheckRollup"] = self.checks(required="FAILURE")
+        self.merge(1)
+        self.assertIn("required failure", self.err)
+
+    def test_no_runs_on_a_base_with_a_workflow_is_unread(self):
+        self.commit(".github/workflows/ci.yml", "name: CI\n")
+        self.git("push", "-q", "origin", "master")
+        self.git("fetch", "-q", "origin")
+        self.update_branch(advance=False)
+        self.git("checkout", "-q", "master")
+        self.gh["runs"] = []
+        self.merge(1)
+        self.assertIn("master 的 CI 未查完", self.err)
+
+    def test_an_old_fetch_does_not_prove_there_is_no_workflow(self):
+        self.gh["runs"] = []
+        old = time.time() - 2 * 3600
+        os.utime(self.root / ".git" / "FETCH_HEAD", (old, old))
+        self.merge(1)
+        self.assertIn("master 的 CI 未查完", self.err)
+
+    def test_fetching_only_the_pr_does_not_prove_there_is_no_workflow(self):
+        self.gh["runs"] = []
+        self.git("push", "-q", "origin", "task/5-fix")
+        self.git("fetch", "-q", "origin", "task/5-fix")
+        self.merge(1)
+        self.assertIn("master 的 CI 未查完", self.err)
 
     def test_behind_is_refused(self):
         self.commit("README.md", "y\n")

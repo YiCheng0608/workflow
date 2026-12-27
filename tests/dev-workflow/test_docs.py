@@ -74,6 +74,33 @@ class Docs(unittest.TestCase):
         self.assertLess(len(text.splitlines()), 120)
 
 
+class Workflows(unittest.TestCase):
+    SAMPLE = SKILL / "assets" / "ci" / "github-pr.yml"
+    OURS = ROOT / ".github" / "workflows"
+
+    def test_the_pr_job_is_the_same_as_the_sample(self):
+        ours, sample = (f.read_text(encoding="utf-8").partition("\n    steps:\n")[2] for f in (self.OURS / "pr.yml", self.SAMPLE))
+        self.assertIn("pr-check", sample)
+        self.assertEqual(ours, sample)
+
+    def test_workflows_are_read_only_and_pinned(self):
+        for file in (*sorted(self.OURS.glob("*.yml")), self.SAMPLE):
+            text = file.read_text(encoding="utf-8")
+            for bad in ("pull_request_target", "write", "secrets."):
+                self.assertNotIn(bad, text, file.name)
+            self.assertIn("\npermissions:\n  contents: read\n", text, file.name)
+            uses = re.findall(r"uses:\s*(\S+)", text)
+            self.assertTrue(uses, file.name)
+            for action in uses:
+                self.assertRegex(action, r"@[0-9a-f]{40}$", file.name)
+
+    def test_the_pr_job_reads_the_pull_request_when_it_runs(self):
+        text = self.SAMPLE.read_text(encoding="utf-8")
+        self.assertIn("pull-requests: read", text)
+        self.assertEqual(set(re.findall(r"github\.event\.[\w.]+", text)),
+                         {"github.event.pull_request.head.sha", "github.event.pull_request.number"})
+
+
 class Templates(Flow):
     def fill(self, name, **values):
         text = (SKILL / "assets" / "templates" / name).read_text(encoding="utf-8")

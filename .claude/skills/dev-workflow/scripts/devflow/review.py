@@ -184,6 +184,8 @@ def merge_problems(p, snap, pr: dict, fixes_base: bool) -> tuple[list[str], dict
         ci, _ = dispatch.base_ci(p, snap, branch)
         if ci in ("red", "unread") and not (ci == "red" and fixes_base):
             out.append(f"{branch} 的 CI {'是紅的，先修主線' if ci == 'red' else '未查完'}")
+        if ci == "none":
+            notes.append(f"{branch} 還沒有 CI workflow，沒有主線 CI 可看；合併後先確認它第一次跑是綠的")
     return out, facts, notes
 
 
