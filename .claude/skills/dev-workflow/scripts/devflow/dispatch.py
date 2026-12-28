@@ -249,7 +249,7 @@ def cmd_review(args) -> int:
         else:
             print(f"在 {target} 開新的 terminal 啟動：{command}")
             print("再貼上：")
-        print(p.text("dispatch_notice").format(task_file=task_file))
+        print(p.text("review_notice").format(task_file=task_file))
     return OK
 
 

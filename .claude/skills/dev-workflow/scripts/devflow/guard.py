@@ -301,7 +301,7 @@ class Guard:
                 raise Deny("worktree 要獨立（--no-parent、不指定 parent）；派工用 devflow.py dispatch")
         if two == ("terminal", "send") and "--text" in found and self.coordinator_now():
             text = found["--text"][-1]
-            shapes = [re.escape(self.p.text(k)) for k in ("comment_notice", "dispatch_notice", "wake_notice")]
+            shapes = [re.escape(self.p.text(k)) for k in ("comment_notice", "dispatch_notice", "review_notice", "wake_notice")]
             if not any(re.fullmatch(re.sub(r"\\\{\w+\\\}", r"\\S+", s), text) for s in shapes):
                 self.by_hand("先在 Issue／PR 留言，terminal 只傳連結；用 devflow.py notify 取得命令")
 
