@@ -215,7 +215,15 @@ class Runner(unittest.TestCase):
             self.assertNotIn("0 批失敗", done.stdout)
         done = self.run_py("Docs.test_frontmatter")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("：1 項，0 批失敗", done.stdout)
+        self.assertIn("：1 項，0 批失敗，跳過 0 項", done.stdout)
+
+    def test_a_skipped_test_is_shown(self):
+        bare = {**os.environ, "PATH": "/沒有"}
+        done = subprocess.run([sys.executable, "-B", str(ROOT / "tests" / "dev-workflow" / "run.py"), "harness_notices"], env=bare,
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("沒有 zsh", done.stdout)
+        self.assertIn("1 項，0 批失敗，跳過 1 項", done.stdout)
 
 
 class OnlyThisSkill(unittest.TestCase):

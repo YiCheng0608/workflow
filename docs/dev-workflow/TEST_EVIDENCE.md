@@ -4,10 +4,10 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 229 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 229 項通過 |
+| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 230 項通過 |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 230 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
-| GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 1.0.0 通過，見[實際接通](#實際接通)；1.1.0 還沒在 Actions 跑過 |
+| GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 通過，沒有跳過的項目；1.1.0 的執行見 [PR #4](https://github.com/YiCheng0608/workflow/pull/4)，1.0.0 見[實際接通](#實際接通) |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
 | 拿掉或改掉一條關卡、提醒再跑對應測試，共 101 條 | 都變紅；在收進這個 repo 之前跑的，之後新增的測試不在內 |
 | 另外改壞作者驗證、推送目標、API、重新導向、狀態檔、MCP、hook 位置、沿用審查與 `--extra-dir` 共 18 處 | 17 處變紅；拿掉 `timeout` 這個前綴時仍擋得住，因為後面的命令另外認得出來 |
@@ -34,7 +34,7 @@
 | `hook-config --write` 保留既有設定；monorepo 子專案的 hook 與 CI 位置 | `test_setup` 的 `WriteHooks`、`Monorepo`、`CiConfig` |
 | README 每個命令區塊貼進互動 zsh 與 bash，命令收到的參數正好是寫的那些；沒有行尾註解與佔位字 | `test_docs.Pasted` |
 | 在有控制終端的 pty 裡跑上一列的測試：不讀使用者的終端，貼上的下一行留得住 | `test_docs.OnATerminal` |
-| 測試名稱沒對到任何一項就失敗 | `test_docs.Runner` |
+| 測試名稱沒對到任何一項就失敗；跳過的項目會列出來 | `test_docs.Runner` |
 | repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 發布、回退、授權、研究、hook | `test_operations` |

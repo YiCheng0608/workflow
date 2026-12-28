@@ -40,19 +40,22 @@ def main():
     started = time.monotonic()
 
     def one(batch):
-        return batch, subprocess.run([sys.executable, "-m", "unittest", *batch], cwd=HERE, env=env, capture_output=True,
+        return batch, subprocess.run([sys.executable, "-m", "unittest", "-v", *batch], cwd=HERE, env=env, capture_output=True,
                                      text=True, encoding="utf-8")
 
-    failed = 0
+    failed, skipped = 0, 0
     batches = [picked[i:i + BATCH] for i in range(0, len(picked), BATCH)]
     with tempfile.TemporaryDirectory() as cache, ThreadPoolExecutor(max(2, min(6, (os.cpu_count() or 2) // 2))) as pool:
         env = {**os.environ, "PYTHONPYCACHEPREFIX": cache}
         for batch, done in pool.map(one, batches):
             ran = re.search(r"^Ran (\d+) test", done.stderr, re.M)
+            for reason in re.findall(r"\.\.\. skipped (.+)", done.stderr):
+                skipped += 1
+                print(f"跳過（{' '.join(batch)} 其中一項）：{reason}")
             if done.returncode or not ran or int(ran[1]) != len(batch):
                 failed += 1
                 print(f"FAIL {' '.join(batch)}\n{done.stderr}")
-    print(f"Python {sys.version.split()[0]}：{len(picked)} 項，{failed} 批失敗，{time.monotonic() - started:.1f} 秒")
+    print(f"Python {sys.version.split()[0]}：{len(picked)} 項，{failed} 批失敗，跳過 {skipped} 項，{time.monotonic() - started:.1f} 秒")
     return 1 if failed else 0
 
 

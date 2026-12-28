@@ -27,6 +27,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: bash -n install.sh
+      # README 的命令要在互動 zsh 也能貼；沒有 zsh 時那幾項只驗得到 bash
+      - run: sudo apt-get update -q && sudo apt-get install -yq zsh && zsh --version
       - run: python -B tests/dev-workflow/run.py
       - run: python -B tests/dev-workflow/simulate.py
   required:
