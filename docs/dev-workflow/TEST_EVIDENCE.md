@@ -4,11 +4,11 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 191 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 191 項通過 |
+| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 219 項通過 |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 219 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
-| GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬、引擎的 node 測試，ubuntu-24.04 | 通過，見[實際接通](#實際接通) |
-| `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,213 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `dc52d8e0`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
+| GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 1.0.0 通過，見[實際接通](#實際接通)；1.1.0 還沒在 Actions 跑過 |
+| `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
 | 拿掉或改掉一條關卡、提醒再跑對應測試，共 101 條 | 都變紅；在收進這個 repo 之前跑的，之後新增的測試不在內 |
 | 另外改壞作者驗證、推送目標、API、重新導向、狀態檔、MCP、hook 位置、沿用審查與 `--extra-dir` 共 18 處 | 17 處變紅；拿掉 `timeout` 這個前綴時仍擋得住，因為後面的命令另外認得出來 |
 
@@ -29,9 +29,25 @@
 | 審查、決定、承諾只認可信作者：擁有者、成員、協作者各放行；外人與貢獻者不能放行也不能擋；缺身分一律未查完；列名帳號 | `Merge`、`NamedReviewers`、`Patrol`、`Research` |
 | 偽造的 update-branch（committer 寫成 GitHub、夾帶內容或解過衝突）要重新審查 | `ReusedReview` |
 | hook 的正反例表：推主線、包裝命令、API 與 graphql、`.env`、狀態檔、別的 compose project；一般工作照常放行 | `HookCommands`、`HookTools`，命令在 `hook_cases.py` |
+| 安裝：四個位置、重跑不改檔、更新前備份並照印出的命令還原、舊連結辨識但不刪、別人的東西不動 | `test_setup.Installing` |
+| `init` 讀 repo 與主線、借範本不借身分；`doctor` 查審查路徑、CI 名稱、hook 與沒提交的檔；沒設產品路徑時不當成文件 | `test_setup` 的 `Init`、`Doctor` |
+| `hook-config --write` 保留既有設定；monorepo 子專案的 hook 與 CI 位置 | `test_setup` 的 `WriteHooks`、`Monorepo`、`CiConfig` |
+| repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 發布、回退、授權、研究、hook | `test_operations` |
 | 手冊的命令、連結、設定鍵、模板都能用 | `test_docs` |
+
+## 照文件實跑 1.1.0
+
+2026-12-28，macOS，隔離的 `HOME`。直接取出 README 的命令區塊執行，GitHub 網址以 git 的 `insteadOf` 導到本機的這個版本；28 項全過。
+
+| 專案 | 涵蓋 |
+| --- | --- |
+| 甲：路徑有中文與空格、主線 `main`、`claude-project`、已有 `settings.json` | 安裝、重跑、`init`、`hook-config --write`、`doctor`、`ci-config`、hook 命令擋 `.env` 與強推並放行 `ls`、linked worktree、搬移專案 |
+| 乙：主線 `develop`、`packages/` 與中文高風險目錄、`codex-project` | 同樣的初始化、hook 命令、CI 路徑、三類分流 |
+| 舊版 | 用 `aad049f` 的安裝器連結 8 個 Skill 再更新 clone：1 個仍可用、7 個失效並列出；換成複本、照印出的命令刪連結、裝回舊版。1.0.0 的複本更新到 1.1.0 再還原，設定不變 |
+
+hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件；這一版沒有再開真的 Claude Code 或 Codex session。那兩者的結果見下節，用的是 1.0.0，hook 的判斷程式沒有改。
 
 ## 實際接通
 

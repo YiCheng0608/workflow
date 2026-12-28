@@ -181,10 +181,14 @@ class Init(Sandbox):
         self.assertEqual(self.init()["base_branch"], "develop")
 
     def test_without_a_remote_head_only_a_clear_answer_is_taken(self):
+        def no_head():  # 新版 git 的 fetch 會自己建
+            (self.root / ".git" / "refs" / "remotes" / "origin" / "HEAD").unlink(missing_ok=True)
         self.fresh("https://github.com/o/a", branch="develop")
+        no_head()
         self.assertEqual(self.init()["base_branch"], "develop")
         self.fresh("https://github.com/o/a", branch="develop", name="兩條")
         self.git("update-ref", "refs/remotes/origin/feature", "HEAD")
+        no_head()
         self.assertNotIn("base_branch", self.init())
         self.assertIn("主線：看不出來", self.said)
 
