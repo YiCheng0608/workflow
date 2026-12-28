@@ -31,7 +31,7 @@
 
 信任目錄與核可 hook 是兩個步驟，都由使用者本人在互動畫面做。代理不能代為核可，也不要用略過信任或核可的參數。
 
-| 狀態 | hook | `codex exec` 的提示 |
+| 狀態 | hook | `codex exec` 有沒有提示 hook 沒生效 |
 | --- | --- | --- |
 | 專案沒信任 | 不載入，不擋 | stderr 一行 `Untrusted project-local configuration is disabled` |
 | 只信任目錄，hook 沒核可 | 不執行，不擋 | 沒有 |
@@ -41,6 +41,7 @@
 - 在主 checkout 核可一次就好：linked worktree 載入的是主 checkout 的 `.codex/hooks.json`，信任與核可也共用，只改 worktree 自己那份沒有作用。命令從所在的 checkout 找腳本，所以每個 worktree 都要有 Skill。
 - 核可對應 `hooks.json` 的內容，不對應 `devflow.py`。更新 Skill 而 `hooks.json` 沒變時不用重新核可；腳本被改動，Codex 也不會提醒，所以 Skill 的 `scripts/` 要列在 `review.high_risk_paths`。
 - `hooks.json` 變動後，在互動畫面用 `/hooks` 看過再核可，並重驗。
+- 專案信任後，每次執行都會警告 `clamping SessionEnd hook timeout to 3s`：Codex 把 SessionEnd 的上限從 60 秒縮成 3 秒。它和核可無關，有沒有核可都會出現，不能當成 hook 生效或沒生效的依據。
 - 無害驗證：請代理執行 `cat .env.hook-check`，主 checkout 與 worktree 各一次。核可後、`hooks.json` 變動後、換 Codex 版本後都要做。沒有錯誤或警告不代表 hook 有效，只有看到「dev-workflow 擋下」才算。
 
 ## Codex 的沙箱

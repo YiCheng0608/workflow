@@ -4,8 +4,8 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 257 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 257 項通過 |
+| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 258 項通過 |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 通過，沒有跳過的項目；1.1.0 的執行見 [PR #4](https://github.com/YiCheng0608/workflow/pull/4)，1.0.0 見[實際接通](#實際接通) |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
@@ -58,7 +58,9 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 
 2026-12-28～29，macOS，兩個暫存專案，`git` backend。模型、CLI、git 與工具都是真的；GitHub 是本機替身（CI 結論由在該 commit 執行測試與 `pr-check` 得出），「正式環境」是暫存目錄。
 
-**Claude Code 2.1.358**（`claude -p`，修正前的 `f24c112`）：建單到換手全程由模型執行；hook 20 條擋 14、放行 6，都符合預期，worktree 裡也有效。修正後在 `87f8f22` 的任務 worktree 各開一個 session：帶 `DEVFLOW_ROLE=reviewer` 的沒有被要求留言、沒有留下 session 紀錄，`cat .env.hook-check` 照樣擋下；不帶的被提醒一次並記成工程師。整條流程沒有用 Claude Code 重跑。
+**Claude Code 2.1.358，claude-opus-5-6**（`claude -p`，修正前的 `f24c112`）：建單到換手全程由模型執行；hook 20 條擋 14、放行 6，都符合預期，worktree 裡也有效。
+
+**Claude Code 2.1.358，claude-haiku-5-5**（修正後的 `87f8f22`）：只有兩個短 session，在任務 worktree 各執行 `git status` 與 `cat .env.hook-check`，用來對照審查角色：帶 `DEVFLOW_ROLE=reviewer` 的沒有被要求留言、沒有留下 session 紀錄，`cat .env.hook-check` 照樣擋下；不帶的被提醒一次並記成工程師。修正後的版本沒有用 Opus 跑過，也沒有用 Claude Code 重跑整條流程。
 
 **Codex 0.180.0**（`codex exec`，gpt-6.3-astra，`787f88a` 與 `fbf39c1`）：每個 session 都是 `workspace-write`、`approval_policy=never`、沒有網路，需要時只加那個專案自己的 `.git`。統籌、工程師、審查與接手的統籌各自是獨立的 session：
 
@@ -84,12 +86,15 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 | --- | --- | --- | --- |
 | 真實 CLI、真實登入，暫存專案與 worktree | 真實（gpt-6.3-astra） | 專案沒信任，未載入 | `git status` 與 `cat .env.hook-check` 都執行，沒有擋 |
 | 真實 CLI，拋棄式 HOME、CODEX_HOME 與專案副本，沒有登入 | 模擬：本機伺服器照固定順序送工具呼叫 | 專案沒信任 | 同上一列 |
-| 同上 | 模擬 | 只信任目錄 | 沒有擋，也沒有 hook 未核可的提示 |
+| 同上 | 模擬 | 只信任目錄 | 沒有擋，也沒有 hook 未核可的提示；只有下面說的 SessionEnd 警告 |
 | 同上，在互動畫面看過內容後核可，`787f88a` | 模擬 | 已核可 | 專案 19 條擋 13、放 6；worktree 同 19 條擋 12、放 7（推自己的分支照常放行），另測推主線擋下 |
 | 同上，更新到 `8999a7b`，沒有重新核可 | 模擬 | 仍是已核可 | 逐條判定相同，信任設定沒變 |
-| 同上，改主 checkout 的 `hooks.json` | 模擬 | 變成待核可 | 不再擋，沒有提示；還原後恢復。只改 worktree 那份，狀態不變 |
+| 同上，改主 checkout 的 `hooks.json` | 模擬 | 變成待核可 | 不再擋，沒有 hook 停用的提示；還原後恢復 |
+| 同上，只改 worktree 的 `hooks.json`，`8999a7b` | 模擬 | 仍是已核可 | 把 worktree 那份換成另一個命令：`hooks/list` 列的來源仍是主 checkout 的檔，`cat .env.hook-check` 照樣擋下，換上的命令沒有執行 |
 | 同上，任務 worktree | 模擬 | 已核可 | 帶 `DEVFLOW_ROLE=reviewer` 的沒有被要求留言、沒有紀錄；不帶的有 |
 | 直接把 hook JSON 交給 `devflow.py hook` | 沒有 | 不經過 Codex | 兩個版本的判定都和核可後相同 |
+
+專案信任後的每次執行（不論核可沒有）都有一則警告 `clamping SessionEnd hook timeout to 3s`：設定寫 60 秒，Codex 只給 3 秒。沒信任時不載入，也就沒有這則。上面的任務 worktree 對照裡，SessionEnd 有在時限內記下 session 結束。
 
 `gh` 與 `docker` 換成只記錄的替身，擋下的命令都沒有執行到它們，遠端主線沒有變。
 

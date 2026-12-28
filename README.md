@@ -90,7 +90,7 @@ D doctor
 
 ### Codex 要先核可 hook
 
-Codex 不執行沒核可的 hook，等於沒有防護。專案沒信任時，`codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`，照樣往下跑；**只信任目錄、沒核可 hook 時，連警告都沒有**。
+Codex 不執行沒核可的 hook，等於沒有防護。專案沒信任時，`codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`，照樣往下跑；**只信任目錄、沒核可 hook 時，沒有任何關於核可的警告**。`clamping SessionEnd hook timeout to 3s` 和核可無關，有沒有核可都會出現。
 
 1. 在專案開互動的 `codex`，信任這個專案（專案的 `.codex/` 要信任後才會載入）。
 2. 出現「Hooks need review」時由你本人核可，或輸入 `/hooks`。代理不能代替，也不要用略過核可的參數。

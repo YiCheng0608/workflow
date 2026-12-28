@@ -43,7 +43,7 @@ class Docs(unittest.TestCase):
         part = manual.split("## Codex 的 hook 核可\n")[1].split("\n## ")[0]
         readme = (ROOT / "README.md").read_text(encoding="utf-8").split("### Codex 要先核可 hook\n")[1].split("\n### ")[0]
         for text in (part, readme):
-            for words in ("0.180.0", "模擬模型", "主 checkout", "只信任目錄", "cat .env.hook-check", "dev-workflow 擋下", "重驗", "worktree 仍要有 Skill|每個 worktree 都要有 Skill"):
+            for words in ("0.180.0", "模擬模型", "主 checkout", "只信任目錄", "clamping SessionEnd hook timeout to 3s", "cat .env.hook-check", "dev-workflow 擋下", "重驗", "worktree 仍要有 Skill|每個 worktree 都要有 Skill"):
                 self.assertRegex(text, words)
         rows = {r.split("|")[1].strip(): r.split("|")[2:4] for r in part.splitlines() if r.startswith("| ")}
         silent = [k for k, (hook, note) in rows.items() if "不擋" in hook and note.strip() == "沒有"]
