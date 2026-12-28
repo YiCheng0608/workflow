@@ -22,6 +22,8 @@ class TwoProjects(Sandbox):
         mono = self.box / "elsewhere" / "mono repo"
         self.repo(mono, name="mono")
         shutil.rmtree(mono / ".devflow")
+        self.git("branch", "main")
+        self.git("push", "-q", "origin", "main")
         self.b = mono / "套件" / "乙 app"
         (self.b / ".devflow").mkdir(parents=True)
         (self.b / "src" / "深 層").mkdir(parents=True)
@@ -29,7 +31,7 @@ class TwoProjects(Sandbox):
             "name": "beta", "project_id": "id-beta", "github_repo": "o/beta", "base_branch": "main",
             "paths": {"data_dir": "../../../狀態 beta", "worktree_dir": "${WT_ROOT}/beta trees",
                       "research_index": "研究/題目.json"},
-            "dispatch": {"backend": "git"},
+            "dispatch": {"backend": "git"}, "review": {"product_paths": ["套件/乙 app/src/"], "high_risk_paths": [".github/workflows/"]},
         }, ensure_ascii=False), encoding="utf-8")
         self.env["WT_ROOT"] = str(self.box / "樹 根")
 
@@ -211,8 +213,8 @@ class Rules(Sandbox):
         self.assertIn("不覆蓋", self.err)
         shutil.rmtree(other)
         self.cli("install", "--dest", self.box / "s")
-        self.cli("install", "--dest", self.box / "s", code=1)
-        self.cli("install", "--dest", self.box / "s", "--replace")
+        self.cli("install", "--dest", self.box / "s")
+        self.assertIn("沒有改動", self.err)
         self.assertEqual([p.name for p in (self.box / "s").iterdir()], ["dev-workflow"])
         out = self.cli("install", "--target", "claude-user", env={"CLAUDE_CONFIG_DIR": str(self.box / "cx")})
         self.assertEqual(out.strip(), str(self.box / "cx" / "skills" / "dev-workflow"))

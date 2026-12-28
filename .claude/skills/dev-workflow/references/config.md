@@ -4,7 +4,7 @@
 
 | 鍵 | 用途 |
 | --- | --- |
-| `github_repo`、`project_number`、`governance_issue` | `owner/name`、看板號（0 是不用）、使用者決定的治理單 |
+| `github_repo`、`project_number`、`governance_issue` | `owner/name`、看板號（0 是不用）、使用者決定的治理單（0 是不用；`D init` 寫 0） |
 | `base_branch`、`remote`、`integration_branches` | 主線、遠端、長期整合分支 |
 | `strict` | 只靠人守的規則要不要自動拒絕。預設 `false`：印「人工核對（不擋）」後照做。`true` 全部改成拒絕，見[自動拒絕與人工核對](delivery.md#自動拒絕與人工核對) |
 | `slots` | 同時開發的任務數，預設 3 |
@@ -37,11 +37,13 @@
 
 ## 審查
 
-`review.high_risk_paths`、`product_paths`、`screenshot_paths`：`/` 結尾是整個目錄；含 `*` 只在同一層比，沒有 `/` 時比檔名；`!` 開頭是排除。會放寬關卡的檔（`.devflow/workflow.json`、hook 設定 `.claude/settings.json` 與 `.codex/hooks.json`、CI、部署與遷移、排程；Skill 裝在專案裡時還有它的 `scripts/` 與 `assets/`）應列進高風險。
+`review.high_risk_paths`、`product_paths`、`screenshot_paths`：從 Git repo 根目錄寫（和 `git diff` 印的一樣，monorepo 的子專案也是）；`/` 結尾是整個目錄；含 `*` 只在同一層比，沒有 `/` 時比檔名；`!` 開頭是排除。會放寬關卡的檔（`.devflow/workflow.json`、hook 設定 `.claude/settings.json` 與 `.codex/hooks.json`、CI、部署與遷移、排程；Skill 裝在專案裡時還有它的 `scripts/` 與 `assets/`）應列進高風險，`D init` 會先列好專案裡有的。
+
+`product_paths` 是空的時分不出產品與文件，`D triage` 與 `D pr-check` 把高風險以外的改動都當成產品。真的沒有產品程式或高風險路徑，明寫 `["!*"]`。
 
 | 鍵 | 用途 |
 | --- | --- |
-| `required_checks`、`base_ci_workflow` | PR 必要檢查的名稱、主線 CI 的 workflow 名稱 |
+| `required_checks`、`base_ci_workflow` | PR 必要檢查的名稱（job 的 `name`，沒有就是 job id；matrix 是 `test (3.12)` 這種）、主線 push 時跑的 workflow 的 `name`。對不上時 `merge-check` 會一直拒絕 |
 | `independent_review_label` | 高風險 PR 的 label |
 | `big_pr_lines`、`big_pr_tokens`、`diff_exclude` | 大 PR 門檻與不計的檔 |
 | `outbound_patterns` | 不能送上 GitHub 的內容（正規表示式），留言、PR 與 hook 都查；有設時，hook 讀不到本文的命令也擋 |

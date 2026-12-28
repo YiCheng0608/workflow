@@ -134,6 +134,7 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | GitHub | stock-lab 的腳本自己呼叫 `gh`；這裡印命令，由代理執行後匯入結果 |
 | 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
 | 主線還沒有任何 workflow 檔 | stock-lab 沒有這種情形；這裡對主線 CI 改成提醒，讓第一個加入 CI 的 PR 能過 `merge-check`，PR 自己的檢查與審查照舊 |
+| `review.product_paths` 沒設 | stock-lab 一定有設；這裡把高風險以外的改動都當成產品，避免新專案漏設時程式被當成文件 |
 | `.env` 的規則 | 和 `agent_guard.cjs` 相同的擋法；登入檔只認 Codex 與 Claude 設定目錄裡的，不擋專案自己的 `auth.json` |
 | stock-lab 專屬的 hook 規則 | 沒有移植：heredoc 內文的反引號、`pr-assets` 分支、報價遮蔽、`smoke` 開頭的 compose project |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |

@@ -157,17 +157,38 @@ def install_targets(project: Path | None = None, environ=None) -> dict[str, Path
     return out
 
 
+def codex_home(environ=None) -> Path:
+    env = os.environ if environ is None else environ
+    return expand(env.get("CODEX_HOME") or "~/.codex", Path.cwd(), env)
+
+
+def backup_root(environ=None) -> Path:
+    """更新前的備份；不在任何代理的 Skill 目錄底下，才不會被當成另一個 Skill。"""
+    env = os.environ if environ is None else environ
+    return expand(env.get("XDG_STATE_HOME") or "~/.local/state", Path.cwd(), env) / SKILL_NAME / "backups"
+
+
+def inside_repo(project: Path) -> str:
+    """專案在 Git repo 裡的位置，結尾帶 /；專案就是 repo 根目錄時是空字串。"""
+    for folder in (project, *project.parents):
+        if (folder / ".git").exists():
+            inner = project.relative_to(folder).as_posix()
+            return "" if inner == "." else inner + "/"
+    return ""
+
+
 def hook_places(provider: str, project: Path | None, environ=None) -> list[tuple[str, Path]]:
     """[(寫進 hook 設定的寫法, 現在是哪裡)]，照先後找。project 是 None 時找使用者目錄。"""
     env = os.environ if environ is None else environ
     targets = install_targets(project, env)
     if project:
-        shown = "$CLAUDE_PROJECT_DIR/.claude/skills" if provider == "claude" else "$(git rev-parse --show-toplevel)/.agents/skills"
+        inner = re.sub(r'(["$`\\])', r"\\\1", inside_repo(project))
+        shown = "$CLAUDE_PROJECT_DIR/.claude/skills" if provider == "claude" else f"$(git rev-parse --show-toplevel)/{inner}.agents/skills"
         return [(shown, targets[f"{provider}-project"])]
     if provider == "claude":
         return [("${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills", targets["claude-user"])]
     return [("$HOME/.agents/skills", targets["codex-user"]),
-            ("${CODEX_HOME:-$HOME/.codex}/skills", expand(env.get("CODEX_HOME") or "~/.codex", Path.cwd(), env) / "skills")]
+            ("${CODEX_HOME:-$HOME/.codex}/skills", codex_home(env) / "skills")]
 
 
 def overlaps(a: Path, b: Path) -> bool:

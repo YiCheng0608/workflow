@@ -74,6 +74,33 @@ class Docs(unittest.TestCase):
         self.assertLess(len(text.splitlines()), 120)
 
 
+class OnlyThisSkill(unittest.TestCase):
+    """repo 只有 dev-workflow；已移除的 Skill 只能出現在升級說明與辨識舊連結的程式裡。"""
+
+    def files(self):
+        import subprocess
+        out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        return [x for x in out.stdout.split("\0") if x and (ROOT / x).is_file()]
+
+    def test_nothing_else_is_left(self):
+        from devflow.install import OLD_SKILLS
+        self.assertEqual({x.split("/")[2] for x in self.files() if x.startswith(".claude/skills/")}, {"dev-workflow"})
+        allowed = {".claude/skills/dev-workflow/scripts/devflow/install.py", "tests/dev-workflow/test_setup.py"}
+        names = [x for x in OLD_SKILLS if x != "intake"] + ["skills/intake", "generic-recursive", "decide.js", "cli.test.js", "通用任務引擎", "worktree.js", "journal/"]
+        for name in self.files():
+            if name in allowed or name == "tests/dev-workflow/test_docs.py":
+                continue
+            text = (ROOT / name).read_text(encoding="utf-8")
+            if name == "README.md":
+                text = re.sub(r"<!-- 舊版 -->.*?<!-- /舊版 -->", "", text, flags=re.S)
+            for word in names:
+                self.assertNotIn(word, text, name)
+
+    def test_the_manual_uses_one_installer(self):
+        for doc in DOCS:
+            self.assertNotRegex(doc.read_text(encoding="utf-8"), r"devflow\.py(?: --project \S+)? install ", doc.name)
+
+
 class Workflows(unittest.TestCase):
     SAMPLE = SKILL / "assets" / "ci" / "github-pr.yml"
     OURS = ROOT / ".github" / "workflows"

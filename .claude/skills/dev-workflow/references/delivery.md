@@ -10,6 +10,8 @@
 | 2 產品路徑 | Issue、AC、worktree、PR；小的統籌可自做 |
 | 3 文件、流程、純測試 | 可免 Issue，仍要 PR 與 CI |
 
+`review.product_paths` 沒設時不會有第 3 類。結果和你對那些檔的認識不符，先改路徑設定，不要照錯的分類走。
+
 ## 建單
 
 照[任務模板](../assets/templates/issue-task.md)，`D issue-check` exit 0、印出的「人工核對」也看過，才排進待辦（exit 5：有 AC 當日驗不完；`strict` 時欄位沒填是 exit 1）。依賴寫在「依賴的任務／資料：」，例如 `#12 合併後`。大功能用[母單](../assets/templates/issue-feature.md)，想法用[候選單](../assets/templates/issue-candidate.md)。

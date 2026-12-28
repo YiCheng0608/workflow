@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 from . import authorize, config, coordinator, envfiles, paths, release, remote, shell, slots, talk
-from .util import OK, REFUSED, DevflowError, epoch, iso, one_line, read_json, read_lines, read_text, write_json
+from .util import OK, DevflowError, epoch, iso, one_line, read_json, read_lines, read_text, write_json
 
 DENY = 2
 FILE_KEYS = ("file_path", "path", "notebook_path")
@@ -508,35 +508,5 @@ def cmd_hook(args) -> int:
     return OK
 
 
-def cmd_snippet(args) -> int:
-    """印 hook 設定；位置用代理自己的變數，不寫這台機器的路徑。那裡沒有這個 Skill 就不印：
-    hook 找不到腳本時 python 以 2 結束，代理會當成擋下，每個工具都不能用。"""
-    tail = f"{paths.SKILL_NAME}/scripts/devflow.py"
-    project = None
-    if args.scope == "project":
-        project = paths.find_project(args.project, Path.cwd())
-    places = paths.hook_places(args.provider, project)
-    where = next((shown for shown, folder in places if (folder / tail).is_file()), None)
-    if where is None:
-        looked = "、".join(shown for shown, _ in places)
-        raise DevflowError(f"{looked} 都沒有 {paths.SKILL_NAME}；先安裝：devflow.py install --target {args.provider}-{args.scope}"
-                           "（或這個 repo 的 install.sh），裝在專案就用 --scope project", REFUSED)
-    where = f'"{where}/{tail}"'
-    entry = {"hooks": [{"type": "command", "command": f"python3 {where} hook", "timeout": 60}]}
-    claude = args.provider == "claude"
-    matcher = "*" if claude else "^(Bash|apply_patch|mcp__.*)$"  # 退役的 session 每個工具都要擋
-    events = ["UserPromptSubmit", "Stop", "SessionEnd"] + (["StopFailure", "Notification"] if claude else [])
-    print(json.dumps({"hooks": {"PreToolUse": [{"matcher": matcher, **entry}], **{e: [entry] for e in events}}}, ensure_ascii=False, indent=2))
-    # stdout 只有設定，提示走 stderr
-    if not claude:
-        print("Codex 要由使用者在互動畫面親自核可這些 hook 才會執行；沒核可時 codex exec 不提示，也不擋。", file=sys.stderr)
-    print("放好設定後開新的 session，請代理執行 cat .env.hook-check：看到「dev-workflow 擋下」才算生效，看到找不到檔案就是沒生效。", file=sys.stderr)
-    return OK
-
-
 def register(sub) -> None:
     sub.add_parser("hook", help="代理的 hook 進入點（stdin 是 hook JSON）").set_defaults(run=cmd_hook)
-    c = sub.add_parser("hook-config", help="印出要放進代理設定的 hook")
-    c.add_argument("--provider", choices=("claude", "codex"), required=True)
-    c.add_argument("--scope", choices=("project", "user"), required=True, help="Skill 裝在專案還是使用者目錄")
-    c.set_defaults(run=cmd_snippet)

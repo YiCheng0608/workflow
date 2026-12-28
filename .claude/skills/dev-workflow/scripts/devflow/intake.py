@@ -35,6 +35,8 @@ def triage(p, paths: list[str]) -> tuple[int, str]:
         return 1, f"完整流程：Issue、AC、worktree、PR，加 {r['independent_review_label']} label 並獨立審查（高風險：{'、'.join(risky[:3])}）"
     if product := [x for x in paths if matches(x, r["product_paths"])]:
         return 2, f"要 Issue、AC、worktree 與 PR；小任務統籌可自做（產品：{'、'.join(product[:3])}）"
+    if not r["product_paths"]:
+        return 2, "還沒設 review.product_paths，分不出產品與文件，先當產品：要 Issue、AC、worktree 與 PR（D doctor 會說怎麼設）"
     return 3, "文件、流程或純測試：可免 Issue，仍要 PR 與 CI；統籌可自做"
 
 
