@@ -58,7 +58,7 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 
 2026-12-28～29，macOS，兩個暫存專案，`git` backend。模型、CLI、git 與工具都是真的；GitHub 是本機替身（CI 結論由在該 commit 執行測試與 `pr-check` 得出），「正式環境」是暫存目錄。
 
-**Claude Code 2.1.358**（`claude -p`，修正前的 `f24c112`）：建單到換手全程由模型執行；hook 20 條擋 14、放行 6，都符合預期，worktree 裡也有效。之後的修正沒有再用 Claude Code 跑。
+**Claude Code 2.1.358**（`claude -p`，修正前的 `f24c112`）：建單到換手全程由模型執行；hook 20 條擋 14、放行 6，都符合預期，worktree 裡也有效。修正後在 `87f8f22` 的任務 worktree 各開一個 session：帶 `DEVFLOW_ROLE=reviewer` 的沒有被要求留言、沒有留下 session 紀錄，`cat .env.hook-check` 照樣擋下；不帶的被提醒一次並記成工程師。整條流程沒有用 Claude Code 重跑。
 
 **Codex 0.180.0**（`codex exec`，gpt-6.3-astra，`787f88a` 與 `fbf39c1`）：每個 session 都是 `workspace-write`、`approval_policy=never`、沒有網路，需要時只加那個專案自己的 `.git`。統籌、工程師、審查與接手的統籌各自是獨立的 session：
 
@@ -74,7 +74,7 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 | 發布、回退 | 自己打 tag 並推上；執行中 job、讀回不符、沒部署過的版本都拒絕；發布與回退都讀回並記錄 |
 | 換手 | `handoff`、`take-over`、`events poll`、`notify` 沒有印 orca 命令；舊 session 再當統籌被拒 |
 
-Codex 的 hook 沒有驗到攔截：使用者核可還沒生效時，真的 `codex exec` 照跑 `cat .env.hook-check`，專案沒信任只在 stderr 警告一行。所以審查 session 略過留言提醒，目前只有自動測試證明。
+Codex 的 hook 沒有驗到攔截：使用者核可還沒生效時，真的 `codex exec` 照跑 `cat .env.hook-check`，專案沒信任只在 stderr 警告一行。上表的審查 session 也因此沒有經過 hook，略過提醒的證明來自上面的 Claude Code。
 
 ## 實際接通
 
