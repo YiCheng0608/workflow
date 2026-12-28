@@ -90,13 +90,17 @@ D doctor
 
 ### Codex 要先核可 hook
 
-Codex 不執行沒核可的 hook，等於沒有防護。專案沒信任時，`codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`，照樣往下跑。
+Codex 不執行沒核可的 hook，等於沒有防護。專案沒信任時，`codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`，照樣往下跑；**只信任目錄、沒核可 hook 時，連警告都沒有**。
 
 1. 在專案開互動的 `codex`，信任這個專案（專案的 `.codex/` 要信任後才會載入）。
 2. 出現「Hooks need review」時由你本人核可，或輸入 `/hooks`。代理不能代替，也不要用略過核可的參數。
-3. 用 `cat .env.hook-check` 確認，再用 `codex exec`。
+3. 請 Codex 執行 `cat .env.hook-check`，看到「dev-workflow 擋下」才算生效，再用 `codex exec`。
 
-更新 Skill 不用重新核可；`hook-config` 的內容變了才要。
+- 在主 checkout 核可一次就好，worktree 共用它的 `.codex/hooks.json` 與核可；每個 worktree 仍要有 Skill。
+- 更新 Skill 而 `hooks.json` 沒變，不用重新核可。`hooks.json` 變動後 hook 會停用而且不提示，要重新核可並重驗。
+- 以上在 Codex CLI 0.180.0 用模擬模型實測，換版本後重驗一次。
+
+各狀態的行為見 [setup 的「Codex 的 hook 核可」](.claude/skills/dev-workflow/references/setup.md#codex-的-hook-核可)。
 
 ### Codex 的沙箱要開放哪些位置
 

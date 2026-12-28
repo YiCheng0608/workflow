@@ -37,6 +37,35 @@ class Docs(unittest.TestCase):
                     if anchor:
                         self.assertIn(anchor, anchors(file.read_text(encoding="utf-8")), f"{doc.name}: {target}")
 
+    def test_the_codex_hook_notes_say_what_was_measured(self):
+        """核可的行為跟著 Codex 版本走：手冊要寫明版本、共用範圍、沒有提示的狀態與重驗。"""
+        manual = (SKILL / "references" / "setup.md").read_text(encoding="utf-8")
+        part = manual.split("## Codex 的 hook 核可\n")[1].split("\n## ")[0]
+        readme = (ROOT / "README.md").read_text(encoding="utf-8").split("### Codex 要先核可 hook\n")[1].split("\n### ")[0]
+        for text in (part, readme):
+            for words in ("0.180.0", "模擬模型", "主 checkout", "只信任目錄", "cat .env.hook-check", "dev-workflow 擋下", "重驗", "worktree 仍要有 Skill|每個 worktree 都要有 Skill"):
+                self.assertRegex(text, words)
+        rows = {r.split("|")[1].strip(): r.split("|")[2:4] for r in part.splitlines() if r.startswith("| ")}
+        silent = [k for k, (hook, note) in rows.items() if "不擋" in hook and note.strip() == "沒有"]
+        self.assertEqual(len(silent), 2, rows)
+        self.assertNotIn("主 checkout 與每個 worktree 都要同時有這個檔", manual)
+
+    def test_the_evidence_keeps_real_and_simulated_models_apart(self):
+        text = (ROOT / "docs" / "dev-workflow" / "TEST_EVIDENCE.md").read_text(encoding="utf-8")
+        part = text.split("### Codex hook 核可\n")[1].split("\n## ")[0]
+        self.assertIn("不能當成真實模型通過", part)
+        rows = [[c.strip() for c in r.split("|")[1:-1]] for r in part.splitlines() if r.startswith("| ")][2:]
+        self.assertGreater(len(rows), 5)
+        for _, model, state, _ in rows:
+            self.assertRegex(model, "^(真實|模擬|沒有)")
+            if model.startswith("真實"):
+                self.assertIn("未載入", state)
+        self.assertIn("沒有用真實模型驗過", text.split("## 沒有接通\n")[1])
+
+    def test_no_private_paths_in_the_documents(self):
+        for doc in DOCS:
+            self.assertNotRegex(doc.read_text(encoding="utf-8"), r"/Users/\w|/home/\w|/private/tmp/|dw(?:real|hook)\.|@gmail\.", doc.name)
+
     def test_commands_and_options_exist(self):
         from devflow.cli import build
         import argparse

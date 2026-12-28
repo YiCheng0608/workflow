@@ -13,17 +13,35 @@
 
    | scope | 寫到 | 範圍 |
    | --- | --- | --- |
-   | `project` | `.claude/settings.json`、`.codex/hooks.json` | 要提交；主 checkout 與每個 worktree 都要同時有這個檔和 Skill。缺設定檔，那裡沒有防護；缺 Skill，那裡的工具全部被擋 |
+   | `project` | `.claude/settings.json`、`.codex/hooks.json` | 要提交。Claude Code：主 checkout 與每個 worktree 都要同時有設定檔和 Skill。Codex：worktree 用主 checkout 的 `hooks.json`，每個 worktree 仍要有 Skill。缺設定檔，那裡沒有防護；缺 Skill，那裡的工具全部被擋 |
    | `user` | `~/.claude/settings.json`、`~/.codex/hooks.json` | 這個使用者的每個專案；沒有 `.devflow/workflow.json` 的專案放行 |
 
    設定放好不等於生效，開新的 session 驗一次：
-   - Codex 的專案 hook 要先信任專案；所有 hook 都要由使用者在互動畫面親自核可（出現「Hooks need review」，或輸入 `/hooks`），代理不能代為核可，也不要用略過核可的參數。沒核可時 hook 不執行，等於沒有防護；專案沒信任時 `codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`。先核可，再用 `codex exec`。
+   - Codex 的 hook 要使用者先信任專案、再核可 hook，見下面的[Codex 的 hook 核可](#codex-的-hook-核可)。先核可，再用 `codex exec`。
    - 請代理執行 `cat .env.hook-check`。這個檔不存在，沒生效也不會有影響：看到「dev-workflow 擋下」是生效，看到找不到檔案是沒生效。每一種用法（互動、`exec`、worktree）各驗一次。
 4. CI：專案的測試要在 PR 與主線 push 都跑，把實際名稱填進 `review.required_checks` 與 `review.base_ci_workflow`。`D ci-config --write` 把檢查 PR 內容的 workflow 寫到 `.github/workflows/pr.yml`，已有不同內容時拒絕，不加 `--write` 只印出來；Skill 要裝在專案裡並已提交，個人安裝的那份 CI 讀不到。不用它就把 `pr` 從 `required_checks` 拿掉。高風險 PR 要用的 label 先建好：`gh label create independent-review`。
 5. `D doctor`：`problems` 是空的（exit 0）才算好；`warnings` 逐項看過；`treated_as_docs` 是目前會當成文件、不要求 Issue 的位置，不該有程式目錄。它看設定與檔案，看不到 Codex 核可了沒，也不會連到 GitHub 核對檢查名稱。
    用 Codex 時再照下面的[Codex 的沙箱](#codex-的沙箱)決定要開放哪些位置。
 6. 用 PR 把 `.devflow/`、專案裡的 Skill 與 hook 設定合併進主線，再派工。
 7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時 `snapshot commands` 印的 `gh run list` 會失敗，匯入時不給 `--runs`，檢查前先跑一次完整的 `git fetch`。
+
+## Codex 的 hook 核可
+
+以下行為在 Codex CLI 0.180.0（macOS）實測；真實模型只驗過「專案沒信任」，其餘狀態用模擬模型驗。其他版本先照最後的無害驗證確認，不要假設相同。
+
+信任目錄與核可 hook 是兩個步驟，都由使用者本人在互動畫面做。代理不能代為核可，也不要用略過信任或核可的參數。
+
+| 狀態 | hook | `codex exec` 的提示 |
+| --- | --- | --- |
+| 專案沒信任 | 不載入，不擋 | stderr 一行 `Untrusted project-local configuration is disabled` |
+| 只信任目錄，hook 沒核可 | 不執行，不擋 | 沒有 |
+| 核可後，主 checkout 的 `.codex/hooks.json` 又改過 | 改到的 hook 不執行，不擋 | 沒有 |
+| 已核可，設定沒變 | 執行 | 不需要 |
+
+- 在主 checkout 核可一次就好：linked worktree 載入的是主 checkout 的 `.codex/hooks.json`，信任與核可也共用，只改 worktree 自己那份沒有作用。命令從所在的 checkout 找腳本，所以每個 worktree 都要有 Skill。
+- 核可對應 `hooks.json` 的內容，不對應 `devflow.py`。更新 Skill 而 `hooks.json` 沒變時不用重新核可；腳本被改動，Codex 也不會提醒，所以 Skill 的 `scripts/` 要列在 `review.high_risk_paths`。
+- `hooks.json` 變動後，在互動畫面用 `/hooks` 看過再核可，並重驗。
+- 無害驗證：請代理執行 `cat .env.hook-check`，主 checkout 與 worktree 各一次。核可後、`hooks.json` 變動後、換 Codex 版本後都要做。沒有錯誤或警告不代表 hook 有效，只有看到「dev-workflow 擋下」才算。
 
 ## Codex 的沙箱
 

@@ -191,7 +191,7 @@ def _hook_report(p) -> tuple[list[str], list[str], list[Path]]:
     if provider in ("claude", "codex") and provider not in active:
         warnings.append(f"沒有 hook：強推、直推主線、讀 .env 這些只剩文件規定。跑 devflow.py hook-config --provider {provider} --scope <project 或 user> --write")
     if "codex" in active:
-        warnings.append("Codex 的 hook 要由使用者在互動畫面用 /hooks 核可才會執行，這裡看不出核可了沒；請代理執行 cat .env.hook-check 確認")
+        warnings.append("Codex 的 hook 要由使用者在互動畫面用 /hooks 核可才會執行，只信任目錄不夠，而且 codex exec 不一定提示；這裡看不出核可了沒，請代理執行 cat .env.hook-check 確認")
     if provider == "codex":
         warnings.append("Codex 預設沙箱寫不進 .git 與家目錄，也沒有網路；codex exec 又可能由自動審查放行沙箱外的命令。跑 devflow.py preflight 看最少要開放的位置與參數")
     return problems, warnings, shared
@@ -338,7 +338,7 @@ def cmd_hook_config(args) -> int:
         print(json.dumps({"hooks": ours}, ensure_ascii=False, indent=2))
     # stdout 只有設定或結果，提示走 stderr
     if args.provider == "codex":
-        print("Codex 要由使用者在互動畫面用 /hooks 親自核可這些 hook 才會執行；沒核可時 hook 不執行，等於沒有防護；專案沒信任時 codex exec 只在 stderr 警告一行。", file=sys.stderr)
+        print("Codex 要由使用者在互動畫面用 /hooks 親自核可這些 hook 才會執行；沒核可時 hook 不執行，等於沒有防護；只信任目錄、沒核可 hook 時 codex exec 可能沒有任何提示。主 checkout 的 hooks.json 改過後要重新核可並重驗。", file=sys.stderr)
     print("放好設定後開新的 session，請代理執行 cat .env.hook-check：看到「dev-workflow 擋下」才算生效，看到找不到檔案就是沒生效。", file=sys.stderr)
     return OK
 
