@@ -1,12 +1,19 @@
 """文件寫的命令、連結與模板都要能用。"""
 
+import fcntl
 import json
+import os
 import re
+import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import termios
+import time
 import unittest
+from pathlib import Path
 
 from flow import Flow
 from helper import SKILL, Sandbox
@@ -131,7 +138,8 @@ if args[:1] == ["clone"]:
             (bin_ / name).write_text(fake, encoding="utf-8")
             (bin_ / name).chmod(0o755)
         env = {**self.env, "PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(log), "TOP": str(top), "BOX": str(self.box)}
-        subprocess.run(shell, cwd=top, env=env, input=text + "\nexit\n", capture_output=True, text=True, encoding="utf-8", timeout=60)
+        # 自成一個 session：有控制終端時，互動 zsh 會改讀終端，不讀這裡餵的內容
+        subprocess.run(shell, cwd=top, env=env, input=text + "\nexit\n", capture_output=True, text=True, encoding="utf-8", timeout=60, start_new_session=True)
         rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
         return [["SRC" if r[1:2] == ["clone"] and i == len(r) - 1 and x.startswith(str(self.box)) else x.replace(str(top), "TOP")
                  for i, x in enumerate(r)] for r in rows]
@@ -154,6 +162,45 @@ if args[:1] == ["clone"]:
         if not shutil.which("zsh"):
             self.skipTest("沒有 zsh")
         self.assertEqual(self.paste(["zsh", "-f", "-i"], "gh label create x   # 說明"), [["gh", "label", "create", "x", "#", "說明"]])
+
+
+class OnATerminal(Sandbox):
+    """從真的終端機跑測試時，貼進互動 shell 的那幾項不能去讀使用者的終端。只跑指名的兩項，不會再跑到自己。"""
+    LIMIT = 90
+
+    def test_the_paste_tests_leave_the_terminal_alone(self):
+        names = [f"test_docs.Pasted.{x}" for x in ("test_the_harness_notices_a_trailing_comment", "test_each_block_passes_exactly_what_is_written")]
+        script = f"{shlex.join([sys.executable, '-B', '-m', 'unittest', *names])}; read -r line; echo \"LEFT=[$line]\""
+        master, slave = os.openpty()
+
+        def take_terminal():
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        os.write(master, "下一行\n".encode())  # 使用者一次貼兩行時的第二行
+        child = subprocess.Popen(["sh", "-c", script], cwd=Path(__file__).parent, env={**self.env, "TERM": "dumb", "TMPDIR": str(self.box)}, stdin=slave, stdout=slave,
+                                 stderr=slave, start_new_session=True, preexec_fn=take_terminal)
+        os.close(slave)
+        out, end = b"", time.monotonic() + self.LIMIT
+        try:
+            while b"LEFT=[" not in out and time.monotonic() < end:
+                if select.select([master], [], [], 1)[0]:
+                    try:
+                        data = os.read(master, 65536)
+                    except OSError:  # Linux：另一端都關了
+                        break
+                    if not data:
+                        break
+                    out += data
+        finally:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)  # sh 與它跑的測試
+            except (ProcessLookupError, PermissionError):  # 已經結束；macOS 對還沒回收的群組回 EPERM
+                pass
+            os.close(master)  # 終端關掉，裡面還在等輸入的 shell 會跟著結束
+            child.wait(10)
+        text = out.decode("utf-8", "replace")
+        self.assertIn("Ran 2 tests", text)
+        self.assertRegex(text, r"\nOK\b")
+        self.assertIn("LEFT=[下一行", text)
 
 
 class Runner(unittest.TestCase):
