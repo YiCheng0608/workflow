@@ -13,7 +13,7 @@ import shlex
 import shutil
 from pathlib import Path
 
-from . import commitments, coordinator, dispatch, intake, lesson, paths, review, slots, snapshot, talk
+from . import access, commitments, coordinator, dispatch, intake, lesson, paths, review, slots, snapshot, talk
 from .util import AC_OPEN, OK, PARTIAL, USAGE, DevflowError, by_hand, iso, remind, run, write_json
 
 _NAME_END = r"[^\s/\\`'\"<>|（）()，。；、：:*\]]+"
@@ -233,7 +233,11 @@ def plan(p, args, logs) -> dict:
         refs = 0
     for r in [*lesson.unresolved(logs, args.issue), *lesson.unresolved(logs, pr["number"])]:
         soft.append(f"同類錯誤第二次還沒有檢查：{r['key']}（lesson prove 或 lesson task）")
+    stuck = access.blocked([*access.git_dirs(p), *([Path(tree.path).parent] if tree and p["dispatch"]["backend"] == "git" else []), *(f.parent for f in folders)])
+    if args.apply:
+        out += stuck  # 刪到一半才失敗比較難收拾
     notes = by_hand(p, out, list(dict.fromkeys(soft)))
+    notes += [] if args.apply else [f"{x}；--apply 會拒絕" for x in stuck]
     if out:
         raise DevflowError("未結案，什麼都沒刪：\n- " + "\n- ".join(dict.fromkeys(out)))
     if left:

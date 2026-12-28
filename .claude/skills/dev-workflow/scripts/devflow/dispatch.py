@@ -11,8 +11,8 @@ import shutil
 import time
 from pathlib import Path
 
-from . import coordinator, intake, paths, slots, snapshot, talk
-from .util import OK, PARTIAL, REFUSED, USAGE, DevflowError, by_hand, iso, read_json, remind, run, write_json
+from . import access, coordinator, intake, paths, slots, snapshot, talk
+from .util import OK, PARTIAL, REFUSED, USAGE, DevflowError, by_hand, iso, read_json, read_text, remind, run, write_json
 
 
 def _no_workflows(p, branch: str) -> bool:
@@ -148,6 +148,7 @@ def preflight(p, args, logs) -> dict:
     free = shutil.disk_usage(probe).free / 1e9
     if free < p["dispatch"]["host_min_gb"]:
         out.append(f"磁碟只剩 {free:.0f} GB，低於 {p['dispatch']['host_min_gb']} GB")
+    out += access.blocked([*access.git_dirs(p), p.logs, *([p.worktree_root] if p["dispatch"]["backend"] == "git" else [])])
     notes = by_hand(p, out, soft)
     if out:
         remind(notes)
@@ -182,6 +183,8 @@ def launch(p, number: int, target: Path, task_file: Path, role: str = "engineer"
     settings = json.dumps({"permissions": {"additionalDirectories": [task_file.parent.as_posix()]}}, separators=(",", ":"))
     argv = coordinator.fill(agent["launch"], {**agent[role], "settings": settings, "task_dir": task_file.parent.as_posix(), "worktree": target})
     env = {"COMPOSE_PROJECT_NAME": f"task-{number}", **p["dispatch"]["launch_env"]}
+    if role == "review":  # hook 靠它分辨：審查不留言，也不算這張單的工程師
+        env.update({"COMPOSE_PROJECT_NAME": f"t{number}-review", coordinator.ROLE: "reviewer"})
     return " ".join([*(f"{k}={shlex.quote(str(v))}" for k, v in env.items()), shlex.join(argv)])
 
 
@@ -207,7 +210,7 @@ def cmd_dispatch(args) -> int:
             write_json(old, {
                 "issue": args.issue, "branch": plan["branch"], "base": plan["base"], "base_sha": plan["sha"], "ac": plan["ac"],
                 "whitelist": list(dict.fromkeys([*before, *plan["whitelist"]])), "overlap_reason": args.allow_overlap or "", "at": iso(args.now), "by": me})
-        except DevflowError as e:
+        except (DevflowError, OSError) as e:
             raise DevflowError(f"worktree 已建在 {target}，但 {e}；未啟動工程師", PARTIAL) from None
     print(json.dumps({"issue": args.issue, "worktree": str(target), "branch": plan["branch"], "head": plan["sha"],
                       "task_file": str(plan["task_file"])}, ensure_ascii=False))
@@ -222,7 +225,31 @@ def cmd_dispatch(args) -> int:
         print("orca terminal read --terminal <handle> --screen --json > <畫面檔>")
     else:
         print(f"在 {target} 啟動：{command}")
+        if p["dispatch"]["provider"] == "codex":
+            print(f"Codex 要的 --add-dir 先在那裡看：devflow.py preflight --role engineer --issue {args.issue}")
         print("再送：" + p.text("dispatch_notice").format(task_file=plan["task_file"]))
+    return OK
+
+
+def cmd_review(args) -> int:
+    """印出獨立審查 session 的啟動方式；不建立任何東西。"""
+    p = args.p()
+    with coordinator.acting(p, args):
+        if args.pr < 1:
+            raise DevflowError("<pr> 是正整數", USAGE)
+        task_file, target = Path(args.task_file).resolve(), Path(args.worktree).resolve() if args.worktree else p.main
+        if not task_file.is_file() or not read_text(task_file, "審查任務檔").strip():
+            raise DevflowError(f"審查任務檔不存在或是空的：{task_file}")
+        if not any(Path(w.path).resolve() == target for w in slots.worktrees(p)):
+            raise DevflowError(f"不是這個專案的 checkout：{target}")
+        command = launch(p, args.pr, target, task_file, "review")
+        if talk.on_orca(p):
+            print(shlex.join(["orca", "terminal", "create", "--worktree", f"path:{target}", "--title", f"審查 PR #{args.pr}", "--command", command, "--json"]))
+            print("等閒置、讀畫面，沒有確認框再送：")
+        else:
+            print(f"在 {target} 開新的 terminal 啟動：{command}")
+            print("再貼上：")
+        print(p.text("dispatch_notice").format(task_file=task_file))
     return OK
 
 
@@ -234,9 +261,9 @@ def cmd_send(args) -> int:
         task_file = Path(args.task_file).resolve()
         if not task_file.is_file():
             raise DevflowError(f"任務檔不存在：{task_file}")
-        if why := talk.screen_problem(p, talk.read_screen(args.screen_file)):
+        if why := talk.check_screen(p, args.screen_file):
             raise DevflowError(f"未送出：{why}。使用者選完後重讀畫面，再跑 dispatch-send；不要重跑 dispatch", REFUSED)
-        print(shlex.join(talk.send_command(args.terminal, p.text("dispatch_notice").format(task_file=task_file))))
+        print(talk.delivery(p, args.terminal, p.text("dispatch_notice").format(task_file=task_file)))
         print("送出後沒看到 turn_started 就先讀 terminal，不要重送")
     return OK
 
@@ -288,9 +315,15 @@ def register(sub) -> None:
     c.add_argument("issue", type=int)
     c.add_argument("--task-file", required=True)
     c.add_argument("--terminal", required=True)
-    c.add_argument("--screen-file", required=True)
+    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出；backend 是 orca 時必填")
     c.add_argument("--session")
     c.set_defaults(run=cmd_send)
+    c = sub.add_parser("review-launch", help="印出獨立審查 session 的啟動命令")
+    c.add_argument("pr", type=int)
+    c.add_argument("--task-file", required=True, help="照審查任務模板寫好的檔")
+    c.add_argument("--worktree", help="在哪個 checkout 審；預設管理 checkout")
+    c.add_argument("--session")
+    c.set_defaults(run=cmd_review)
     c = sub.add_parser("recover", help="背景中斷時列出已落盤的成果")
     c.add_argument("issue", type=int)
     c.set_defaults(run=cmd_recover)

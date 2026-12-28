@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import shlex
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ from pathlib import Path
 from . import __version__, paths
 from .config import Project, init
 from .install import check, install, old_links, places
-from .util import OK, USAGE, DevflowError, parse_now
+from .util import OK, SETUP, USAGE, DevflowError, parse_now
 
 
 class Parser(argparse.ArgumentParser):
@@ -102,3 +103,9 @@ def main(argv: list[str]) -> int:
         return e.code
     except BrokenPipeError:
         return OK
+    except OSError as e:
+        if e.errno not in (errno.EACCES, errno.EPERM, errno.EROFS):
+            raise
+        print(f"devflow: 沒有權限存取 {e.filename or '檔案'}（{e.strerror}）。在代理的沙箱裡時跑 devflow.py preflight 看要開放哪些位置；"
+              "資料目錄可用 DEVFLOW_DATA_DIR 或 .devflow/workflow.local.json 的 paths.data_dir 換到寫得進去的地方", file=sys.stderr)
+        return SETUP

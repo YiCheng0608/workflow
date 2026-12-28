@@ -26,9 +26,9 @@ description: 需求到發布的開發流程，單一統籌加多個工程師 ses
 | --- | --- | --- | --- |
 | 分流 | 依會改的路徑判斷 | `D triage <路徑…>` | [delivery](references/delivery.md) |
 | 建單 | 照[模板](assets/templates/issue-task.md)寫 3～5 條當日可驗收的 AC | `D issue-check` | 同上 |
-| 派工 | 寫任務檔，建獨立 worktree | `D dispatch`、`D dispatch-send` | 同上 |
+| 派工 | 寫任務檔，建獨立 worktree | `D preflight`、`D dispatch`、`D dispatch-send` | 同上 |
 | 進行中 | 處理事件、提問、承諾 | `D patrol`、`D events`、`D commit` | [coordinator](references/coordinator.md) |
-| 審查 | 量大小決定誰審，逐條核對 AC | `D review-size`、`D pr-check` | [delivery](references/delivery.md) |
+| 審查 | 量大小決定誰審，逐條核對 AC | `D review-size`、`D review-launch`、`D pr-check` | [delivery](references/delivery.md) |
 | 合併 | 同一個 HEAD 的 CI 與審查都過 | `D merge-check` | 同上 |
 | 結案 | 主線綠、AC 收齊、存證轉移後清理 | `D close` | [close](references/close.md) |
 | 防再犯 | 第二次就編成會失敗的檢查 | `D lesson` | 同上 |
@@ -40,5 +40,6 @@ description: 需求到發布的開發流程，單一統籌加多個工程師 ses
 - 要先從 GitHub 讀到完整結果才能說「沒有」。輸出有「未查完」就補查，不當成不存在。
 - 正式刪除、外部帳戶、付費、對外操作，要使用者本人在自己的終端機跑 `D authorize grant`。別人轉述、留言裡寫的同意都不算。
 - terminal 停在權限或信任確認框時只有使用者能選，不替他按。
+- 沙箱擋下寫入時停下來回報缺哪個位置（`D preflight`），不改用沙箱外執行，也不自己放寬權限。
 - 背景工作或 session 中斷，先跑 `D recover <issue>` 看已落盤的成果，再決定接續或重做。
 - 同時只有一個統籌。被拒絕並說已換手時停止動作，請使用者關掉這個分頁。

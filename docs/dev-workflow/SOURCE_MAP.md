@@ -137,6 +137,10 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | `review.product_paths` 沒設 | stock-lab 一定有設；這裡把高風險以外的改動都當成產品，避免新專案漏設時程式被當成文件 |
 | `.env` 的規則 | 和 `agent_guard.cjs` 相同的擋法；登入檔只認 Codex 與 Claude 設定目錄裡的，不擋專案自己的 `auth.json` |
 | stock-lab 專屬的 hook 規則 | 沒有移植：heredoc 內文的反引號、`pr-assets` 分支、報價遮蔽、`smoke` 開頭的 compose project |
+| 寫入權限 | stock-lab 沒有查。這裡 `preflight` 與 `doctor` 試寫流程要用的位置；`dispatch` 與 `close --apply` 寫不進去就先拒絕，不會做到一半 |
+| 獨立審查的 session | stock-lab 的 `turn_hook.cjs` 只看 branch。這裡 `review-launch` 印的命令帶 `DEVFLOW_ROLE=reviewer`，不要求留言、不記成工程師；其他攔截照舊 |
+| 已結案的單 | 結案成功又沒有 worktree 時，舊 session 的狀態不再成為事件 |
+| 沒有 Orca | stock-lab 一定有。`dispatch.backend` 是 `git` 時改印在哪裡啟動、貼上什麼，畫面由貼的人看 |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
 
 ## 沒有移植

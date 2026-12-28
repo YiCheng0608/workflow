@@ -210,7 +210,7 @@ class Dispatch(Flow):
         self.dispatch()
         args = ("dispatch-send", 5, "--task-file", self.task_file(), "--terminal", "term_e", "--screen-file")
         self.cli(*args, self.write("s.json", self.PROMPT), code=1)
-        self.assertIn("--wait-submit 30", self.cli(*args, self.write("s.json", self.SCREEN)))
+        self.assertIn("再貼上：請讀取任務檔", self.cli(*args, self.write("s.json", self.SCREEN)))
 
     def test_recover_lists_what_was_saved(self):
         self.dispatch()

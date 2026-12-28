@@ -208,10 +208,9 @@ def cmd_size(args) -> int:
         raise DevflowError("--shots 不能是負的", USAGE)
     lines, tokens = size(p, args.base or p.base_ref, args.head, args.shots, args.since)
     big = lines >= p["review"]["big_pr_lines"] or tokens >= p["review"]["big_pr_tokens"]
-    print(f"{lines} 行、約 {tokens} token：" + ("交獨立的審查代理，統籌逐項核對結果" if big else "統籌行內審查"))
     risky = [x for x in intake.changed(p, args.base or p.base_ref, args.head) if intake.matches(x, p["review"]["high_risk_paths"])]
-    if risky:
-        print(f"高風險，要獨立審查{'（同一個審查代理一併做）' if big else ''}：{'、'.join(risky)}")
+    who = "交獨立的審查代理，統籌逐項核對結果" if big or risky else "統籌行內審查"
+    print(f"{lines} 行、約 {tokens} token：{who}" + (f"。高風險檔：{'、'.join(risky)}" if risky else ""))
     return OK
 
 

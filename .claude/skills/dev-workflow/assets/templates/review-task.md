@@ -1,7 +1,7 @@
 <!-- 大 PR 或高風險 PR 的審查代理 prompt；換掉 <…>、刪掉這行。 -->
 # 審查 PR #<pr>（#<issue>）
 
-你只讀不寫；統籌會逐項核對，再自己留言。
+你只讀不寫；統籌會逐項核對，再自己留言。這個 session 由 `devflow.py review-launch` 印的命令啟動。
 
 - PR：<連結>，head `<完整 sha>`，base `<sha>`
 - Issue：<連結>（AC 共 <n> 條）

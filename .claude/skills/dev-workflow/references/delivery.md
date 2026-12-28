@@ -24,7 +24,7 @@
 
 | 階段 | 預設拒絕 | 預設只提醒 |
 | --- | --- | --- |
-| 建單、派工 | 當日驗不完的 AC（「部署後 N 天」「自然流量」「滿 N 天」等，沒寫等待理由）；同名 branch；任務檔讀不到、是空的或目錄名有引號等字元；太久沒 fetch、base 讀不到、磁碟不足 | Issue 不是 open、標題前綴、欄位沒填、AC 數與空白、換別的說法寫的等待（「上線後 N 天」）、依賴；任務檔的連結、AC 數、各節、沒填的欄位與白名單；檔案衝突、名額、安靜時段、同一張單已有 worktree、base 沒列名、主線 CI 紅或未查完 |
+| 建單、派工 | 當日驗不完的 AC（「部署後 N 天」「自然流量」「滿 N 天」等，沒寫等待理由）；同名 branch；任務檔讀不到、是空的或目錄名有引號等字元；太久沒 fetch、base 讀不到、磁碟不足、`.git` 或 worktree 位置寫不進去 | Issue 不是 open、標題前綴、欄位沒填、AC 數與空白、換別的說法寫的等待（「上線後 N 天」）、依賴；任務檔的連結、AC 數、各節、沒填的欄位與白名單；檔案衝突、名額、安靜時段、同一張單已有 worktree、base 沒列名、主線 CI 紅或未查完 |
 | PR、合併 | PR 規則 a～g（AC 沒結果、高風險沒有獨立審查的 label 等）；統籌審查沒涵蓋 HEAD，或作者不可信、看不出是誰；必要檢查沒綠；主線紅；落後目標分支 | AC 只寫「通過」；高風險檔沒有「安全是因為…；證明：…」 |
 | 留言、承諾、事件 | `outbound_patterns`；工程師用統籌標記；外人的留言當決定或承諾；承諾的時間、重複、資源與順序 | 類型前綴、誰能寫哪一種、一則一種、決定附提問連結、`review：` 的 head；承諾連到的留言類型；事件沒看過或沒處理完就標記 |
 | 換手 | 不是現任統籌、已退役 | 有承諾沒登記 |
@@ -54,6 +54,7 @@
 1. 照[任務檔模板](../assets/templates/task-file.md)寫到 `<task_root>/t<issue>/task/task.md`。
 2. `git fetch`，更新快照。
 3. `D dispatch <issue> <slug> --task-file <檔> [--check]`。先加 `--check` 看完提醒再派。拒絕時列出全部原因、什麼都不建。提醒「檔案衝突」時先排順序；確定能並行就加 `--allow-overlap <理由>` 記下來。提醒主線 CI 紅時，只派修主線的任務（`--fixes-base-ci`）。
+   `.git` 或 worktree 的位置寫不進去時也會先拒絕，用 `D preflight` 看缺哪裡。
 4. 照印出的命令開 terminal、等閒置、讀畫面，再 `D dispatch-send`；畫面有確認框就不給送出命令。
 5. 核對 `回報：開工` 的 Issue 連結與 AC 數，不符就通知重讀。
 
@@ -63,7 +64,7 @@ exit 3 是 worktree 已建、後面失敗：不重跑，照訊息接續。
 
 ## 審查
 
-1. `D review-size --head <sha>`：說「獨立的審查代理」就用[審查任務模板](../assets/templates/review-task.md)派一個全新的代理，不用帶著目前對話的分身；否則統籌自己審。複核加 `--since <上次 head>`。
+1. `D review-size --head <sha>`：說「獨立的審查代理」就照[審查任務模板](../assets/templates/review-task.md)寫任務檔，用 `D review-launch <pr> --task-file <檔> [--worktree <checkout>]` 印的命令開全新的 session，不用帶著目前對話的分身；否則統籌自己審。那個命令帶 `DEVFLOW_ROLE=reviewer`，hook 才不會要求它留言或當成工程師；該擋的照擋。複核加 `--since <上次 head>`。
 2. 高風險路徑一定要獨立審查；和大 PR 同一個代理做即可。
 3. AC 證據要是命令與輸出、查詢結果或連結；只寫「通過」不算，列必修。
 4. 只有可信作者的留言算數：GitHub 標示的 repo 擁有者、成員、協作者，或 `review.trusted_logins` 列的帳號。別人貼上同樣的前綴與統籌標記，不能放行也不能擋；快照缺作者身分時一律未查完。

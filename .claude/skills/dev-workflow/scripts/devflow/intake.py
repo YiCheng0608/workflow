@@ -94,6 +94,24 @@ def section(body: str, title: str) -> str | None:
     return m[1].strip() if m else None
 
 
+def _filled(p, body: str, label: str) -> bool:
+    """同一行有字，或下面接著清單。依賴只讀同一行（slots.waits 也是），不收清單。"""
+    lines = body.splitlines()
+    i = next((i for i, l in enumerate(lines) if re.match(rf"[-* ]*{re.escape(label)}", l)), None)
+    if i is None:
+        return False
+    if re.split(r"[：:]", lines[i], maxsplit=1)[-1].strip():
+        return True
+    if label == p.text("dependency_field"):
+        return False
+    below = next((l for l in lines[i + 1:] if l.strip()), "")
+    m = re.match(r"(\s*)(?:[-*]|\d+[.)])\s+(\S.*)", below)
+    own = re.match(r"(\s*)([-*]\s)?", lines[i])
+    if not m or (own[2] and len(m[1]) <= len(own[1])):  # 標籤自己是列點時，下一個同層列點不是它的內容
+        return False
+    return not any(m[2].startswith(x) for x in p.text("issue_fields"))
+
+
 def _fields(p, body: str) -> list[str]:
     out = []
     for title in p.text("issue_sections"):
@@ -101,8 +119,7 @@ def _fields(p, body: str) -> list[str]:
         if not text:
             out.append(f"缺「{title}」")
     for label in p.text("issue_fields"):
-        m = re.search(rf"^[-* ]*{re.escape(label)}[^\n]*", body or "", re.M)
-        if not m or not re.split(r"[：:]", m[0], maxsplit=1)[-1].strip():
+        if not _filled(p, body or "", label):
             out.append(f"「{label.rstrip('：')}」沒有填（沒有就寫「無」）")
     return out
 

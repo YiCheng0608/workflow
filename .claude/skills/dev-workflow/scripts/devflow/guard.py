@@ -452,6 +452,8 @@ class Guard:
 
     def turn(self, event: str, doc: dict) -> str:
         """工程師 session 的回合狀態；回合結束沒留言時提醒一次。"""
+        if self.p.env.get(coordinator.ROLE) == "reviewer":
+            return ""
         here = self.branch(self.cwd)
         m = re.match(r"task/(\d+)(?:-|$)", here[0]) if here else None
         if not m or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.session):

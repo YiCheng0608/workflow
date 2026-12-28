@@ -17,12 +17,25 @@
    | `user` | `~/.claude/settings.json`、`~/.codex/hooks.json` | 這個使用者的每個專案；沒有 `.devflow/workflow.json` 的專案放行 |
 
    設定放好不等於生效，開新的 session 驗一次：
-   - Codex 的專案 hook 要先信任專案；所有 hook 都要由使用者在互動畫面親自核可（出現「Hooks need review」，或輸入 `/hooks`），代理不能代為核可，也不要用略過核可的參數。沒核可時 `codex exec` 不提示、不執行 hook，等於沒有防護；所以先核可，再用 `codex exec`。
+   - Codex 的專案 hook 要先信任專案；所有 hook 都要由使用者在互動畫面親自核可（出現「Hooks need review」，或輸入 `/hooks`），代理不能代為核可，也不要用略過核可的參數。沒核可時 hook 不執行，等於沒有防護；專案沒信任時 `codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`。先核可，再用 `codex exec`。
    - 請代理執行 `cat .env.hook-check`。這個檔不存在，沒生效也不會有影響：看到「dev-workflow 擋下」是生效，看到找不到檔案是沒生效。每一種用法（互動、`exec`、worktree）各驗一次。
 4. CI：專案的測試要在 PR 與主線 push 都跑，把實際名稱填進 `review.required_checks` 與 `review.base_ci_workflow`。`D ci-config --write` 把檢查 PR 內容的 workflow 寫到 `.github/workflows/pr.yml`，已有不同內容時拒絕，不加 `--write` 只印出來；Skill 要裝在專案裡並已提交，個人安裝的那份 CI 讀不到。不用它就把 `pr` 從 `required_checks` 拿掉。高風險 PR 要用的 label 先建好：`gh label create independent-review`。
 5. `D doctor`：`problems` 是空的（exit 0）才算好；`warnings` 逐項看過；`treated_as_docs` 是目前會當成文件、不要求 Issue 的位置，不該有程式目錄。它看設定與檔案，看不到 Codex 核可了沒，也不會連到 GitHub 核對檢查名稱。
+   用 Codex 時再照下面的[Codex 的沙箱](#codex-的沙箱)決定要開放哪些位置。
 6. 用 PR 把 `.devflow/`、專案裡的 Skill 與 hook 設定合併進主線，再派工。
 7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時 `snapshot commands` 印的 `gh run list` 會失敗，匯入時不給 `--runs`，檢查前先跑一次完整的 `git fetch`。
+
+## Codex 的沙箱
+
+`workspace-write` 只能寫目前的 checkout 與暫存目錄：`.git`、家目錄都寫不進去，也沒有網路。`commit`、`git fetch`、派工、結案，以及放在家目錄的資料目錄與任務暫存都會失敗。
+
+1. 在要跑 Codex 的那個 checkout 執行 `D preflight`（工程師加 `--role engineer --issue <號>`）。它試寫每個位置再刪掉試寫的檔，列出用途，印出最少的 `--add-dir`。有寫不進去的是 exit 2。它不改任何設定。
+2. 由使用者決定要不要照印的參數開啟。只加在那一次的命令，不寫進 `config.toml`，也不要用 `--dangerously-bypass-approvals-and-sandbox`。
+   - worktree 要同時列主 checkout 的 `.git` 與 `.git/worktrees/<名稱>`：只列前一個時，commit 仍會被擋。
+   - 開放 `.git` 等於讓代理能改 Git 設定與 `.git/hooks`，之後在沙箱外跑 git 也會用到。不想開放時，要寫 `.git` 的命令由使用者自己跑。
+   - `paths.task_dir` 預設是家目錄，不要開放整個家目錄：用 `--issue` 只列一張單的暫存，或把 `paths.task_dir` 設成專用目錄。
+3. 一律帶 `-c approval_policy=never`。`codex exec` 的預設可能是 `on-request` 加自動審查（`approvals_reviewer=auto_review`）：沙箱外的命令會自動放行，不會問人。`codex exec resume` 不沿用前一次的 `-s` 與 `--add-dir`，要重新帶，而且寫在 `resume` 前面。
+4. `gh`、連到 GitHub 的 `git fetch` 與 `git push` 要網路，由使用者在自己的終端機跑，把輸出存成檔給代理匯入。
 
 ## 位置怎麼找
 

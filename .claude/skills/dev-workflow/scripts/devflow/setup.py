@@ -11,7 +11,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import __version__, config, install, intake, paths
+from . import __version__, access, config, install, intake, paths
 from .util import OK, REFUSED, SETUP, DevflowError, read_json, read_text, write_atomic, write_json
 
 TOOLS = {
@@ -192,6 +192,8 @@ def _hook_report(p) -> tuple[list[str], list[str], list[Path]]:
         warnings.append(f"沒有 hook：強推、直推主線、讀 .env 這些只剩文件規定。跑 devflow.py hook-config --provider {provider} --scope <project 或 user> --write")
     if "codex" in active:
         warnings.append("Codex 的 hook 要由使用者在互動畫面用 /hooks 核可才會執行，這裡看不出核可了沒；請代理執行 cat .env.hook-check 確認")
+    if provider == "codex":
+        warnings.append("Codex 預設沙箱寫不進 .git 與家目錄，也沒有網路；codex exec 又可能由自動審查放行沙箱外的命令。跑 devflow.py preflight 看最少要開放的位置與參數")
     return problems, warnings, shared
 
 
@@ -215,8 +217,10 @@ def cmd_doctor(args) -> int:
     else:
         try:
             p.claim()
-        except (DevflowError, OSError) as e:
+        except DevflowError as e:
             problems.append(str(e))
+        except OSError as e:
+            problems.append(f"資料目錄 {p.data_dir} 寫不進去（{e.strerror}）；用 DEVFLOW_DATA_DIR 或 workflow.local.json 的 paths.data_dir 換位置")
         if not p["github_repo"]:
             problems.append("github_repo 沒有設（owner/name），GitHub 命令與留言連結核對不能用")
     where = {"project": p.root, "config": p.config_path, "skill": paths.skill_root(),
@@ -234,6 +238,8 @@ def cmd_doctor(args) -> int:
                 more, soft, plain = _project_report(p, git)
                 problems += more
                 warnings += soft
+                if stuck := access.blocked(x for x, _ in access.needs(p) if x != Path(os.path.realpath(p.data_dir))):
+                    problems.append("；".join(stuck) + "。跑 devflow.py preflight 看用途與要開放的位置")
     print(json.dumps({"version": __version__, "python": sys.version.split()[0], "name": p.name,
                       "github_repo": p["github_repo"], "base": p.base_ref,
                       "paths": {k: str(v) if v else None for k, v in where.items()},
@@ -332,7 +338,7 @@ def cmd_hook_config(args) -> int:
         print(json.dumps({"hooks": ours}, ensure_ascii=False, indent=2))
     # stdout 只有設定或結果，提示走 stderr
     if args.provider == "codex":
-        print("Codex 要由使用者在互動畫面用 /hooks 親自核可這些 hook 才會執行；沒核可時 codex exec 不提示，也不擋。", file=sys.stderr)
+        print("Codex 要由使用者在互動畫面用 /hooks 親自核可這些 hook 才會執行；沒核可時 hook 不執行，等於沒有防護；專案沒信任時 codex exec 只在 stderr 警告一行。", file=sys.stderr)
     print("放好設定後開新的 session，請代理執行 cat .env.hook-check：看到「dev-workflow 擋下」才算生效，看到找不到檔案就是沒生效。", file=sys.stderr)
     return OK
 

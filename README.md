@@ -90,13 +90,24 @@ D doctor
 
 ### Codex 要先核可 hook
 
-Codex 不執行沒核可的 hook，`codex exec` 也不會提示，等於沒有防護。
+Codex 不執行沒核可的 hook，等於沒有防護。專案沒信任時，`codex exec` 只在 stderr 警告 `Untrusted project-local configuration is disabled`，照樣往下跑。
 
 1. 在專案開互動的 `codex`，信任這個專案（專案的 `.codex/` 要信任後才會載入）。
 2. 出現「Hooks need review」時由你本人核可，或輸入 `/hooks`。代理不能代替，也不要用略過核可的參數。
 3. 用 `cat .env.hook-check` 確認，再用 `codex exec`。
 
 更新 Skill 不用重新核可；`hook-config` 的內容變了才要。
+
+### Codex 的沙箱要開放哪些位置
+
+Codex 預設的沙箱寫不進 `.git` 與家目錄，也沒有網路，所以 commit、fetch、派工、結案與預設的資料目錄都會失敗。在要跑 Codex 的那個 checkout 執行 `D preflight`：它列出寫不進去的位置，並印出最少的 `--add-dir`。要不要開放由你決定，工具不會自己改。
+
+- `codex exec` 可能由自動審查放行沙箱外的命令，不會問你。加 `-c approval_policy=never`，沙箱外的請求就一律失敗。
+- 開放 `.git` 之後，代理也能改 Git 設定與 `.git/hooks`。不想開放，就自己跑要寫 `.git` 的命令。
+- 不要開放整個家目錄；把 `paths.data_dir` 與 `paths.task_dir` 設成專用目錄。
+- `gh` 與連到 GitHub 的 `git fetch`、`git push` 在你自己的終端機跑。
+
+細節見 [setup 的「Codex 的沙箱」](.claude/skills/dev-workflow/references/setup.md#codex-的沙箱)。
 
 ## doctor 說什麼
 
@@ -111,6 +122,7 @@ Codex 不執行沒核可的 hook，`codex exec` 也不會提示，等於沒有�
 | 對不到任何已追蹤的檔 | 路徑寫錯。目錄要以 `/` 結尾，從 Git repo 根目錄寫（monorepo 也是） |
 | `required_checks`、`base_ci_workflow` 找不到 | 名稱和 CI 對不上，見下節 |
 | hook 指到的位置沒有 Skill | 代理的每個工具都會被擋。重新安裝，或從設定檔拿掉那個 hook |
+| 某個位置寫不進去 | 資料目錄、`.git`、worktree 或任務暫存。多半是代理的沙箱，跑 `D preflight` |
 | Codex 的 hook 要核可 | `doctor` 看不到核可狀態，裝了就會提醒，用 `cat .env.hook-check` 確認 |
 
 ## CI
@@ -150,7 +162,7 @@ SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/work
 - 換掉之前先備份到 `${XDG_STATE_HOME:-~/.local/state}/dev-workflow/backups/`，並印出還原命令。備份不會自動清。
 - 專案安裝也可以直接用 Git 還原那個目錄。
 - 不動 `.devflow/`、資料目錄與其他 Skill。`init` 重跑也不改既有設定；`hook-config --write` 只換自己的 hook，其他設定照舊並先備份。
-- 更新後跑一次 `D doctor`（`D` 見快速開始第 2 步），新版會多檢查幾項。1.1.0 起，`review.product_paths` 沒設時改動一律當成產品，以前當成文件。
+- 更新後跑一次 `D doctor`（`D` 見快速開始第 2 步），新版會多檢查幾項。1.1.0 起，`review.product_paths` 沒設時改動一律當成產品，以前當成文件；`doctor` 也會試寫資料目錄、`.git`、worktree 與任務暫存的位置，寫不進去是 `problems`。
 
 `"$SRC/install.sh" --check` 列出裝在哪裡、哪一版、有沒有舊連結，不改任何檔。
 

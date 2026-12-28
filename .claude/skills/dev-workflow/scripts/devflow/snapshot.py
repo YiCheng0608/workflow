@@ -203,7 +203,7 @@ def cmd_import(args) -> int:
     write_json(logs / FILE, snap)
     state = Snapshot(snap, args.now, p["snapshot_max_age_minutes"])
     print(f"快照 {snap['fetched_at']}：" + "、".join(
-        f"{k} {len(snap[k])}{'' if state.complete(k) else '（未查完）'}" for k in LIMITS)
+        f"{k} {len(snap[k])}{'' if state.complete(k) else '（未查完）'}" for k in LIMITS if k != "board" or p["project_number"] or snap[k])
         + f"、單張 {len(snap['threads'])}")
     if state.problem:
         print(state.problem)

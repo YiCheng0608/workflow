@@ -17,7 +17,7 @@
 | 鍵 | 用途 |
 | --- | --- |
 | `data_dir`（或 `data_dir_name`） | 狀態與紀錄，在 repo 外 |
-| `task_dir` | 任務暫存 `t<issue>` 的上層，預設家目錄 |
+| `task_dir` | 任務暫存 `t<issue>` 的上層，預設家目錄；代理在沙箱裡跑時設成專用目錄 |
 | `worktree_dir` | `git` backend 建 worktree 的位置 |
 | `evidence_dir` | 存證，預設 `<data_dir>/evidence` |
 | `official_data`、`backup_dir`、`release_dir` | 正式資料、備份、發佈 checkout；結案與 hook 都不准刪 |
@@ -30,7 +30,7 @@
 | --- | --- |
 | `agents.<供應者>.<coordinator、engineer、review>` | 模型與強度；`model` 空字串是用該 CLI 的預設 |
 | `agents.<供應者>.launch`、`coordinator_launch` | 啟動命令，`{model}`、`{effort}`、`{settings}`、`{task_dir}`、`{worktree}` 會代入 |
-| `dispatch.provider`、`dispatch.backend` | 用哪個供應者；`orca` 或 `git` |
+| `dispatch.provider`、`dispatch.backend` | 用哪個供應者；`orca` 印 orca 命令，`git` 印在哪裡啟動、貼上什麼 |
 | `dispatch.host_min_gb`、`remote_must_be_fresh_minutes`、`launch_env` | 磁碟下限、多久內要 fetch 過、工程師的環境變數 |
 | `coordinator.*` | 心跳、換手門檻 |
 | `monitor.*` | 喚醒與逾時分鐘 |

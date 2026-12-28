@@ -16,6 +16,7 @@ from .util import (HANDOFF, OK, REFUSED, SETUP, USAGE, DevflowError, append_line
 HEARTBEAT = "coordinator-heartbeat.json"
 RETIRED = "retired-coordinators.jsonl"
 SESSION_VARS = ("DEVFLOW_SESSION", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID")
+ROLE = "DEVFLOW_ROLE"  # reviewer：獨立審查的 session
 
 
 def session_id(args, env) -> str:
@@ -23,6 +24,17 @@ def session_id(args, env) -> str:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", raw or ""):
         raise DevflowError(f"需要 session id：--session 或環境變數 {'、'.join(SESSION_VARS)}", USAGE)
     return raw
+
+
+def cmd_whoami(args) -> int:
+    """開工留言要寫的 session、branch、HEAD。"""
+    from . import slots
+
+    p = args.p()
+    print(f"session {session_id(args, p.env)}")
+    print(f"branch {slots.git(p, 'branch', '--show-current') or '（detached）'}")
+    print(f"HEAD {slots.git(p, 'rev-parse', 'HEAD')}")
+    return OK
 
 
 def heartbeat(logs) -> dict | None:
@@ -183,8 +195,11 @@ def cmd_handoff(args) -> int:
     launch = fill(agent["coordinator_launch"], role)
     remind(soft)
     print("已寫換手標記；這個 session 從現在起不能以統籌身分寫入。接著：")
-    print(shlex.join(["orca", "terminal", "create", "--worktree", f"path:{p.root}", "--title", "統籌",
-                      "--command", shlex.join(launch), "--json"]))
+    if p["dispatch"]["backend"] == "orca":
+        print(shlex.join(["orca", "terminal", "create", "--worktree", f"path:{p.root}", "--title", "統籌",
+                          "--command", shlex.join(launch), "--json"]))
+    else:
+        print(f"在 {p.root} 開新的 terminal 啟動：{shlex.join(launch)}")
     print(f"新 session 先讀 dev-workflow 的 references/coordinator.md，再跑：devflow.py coordinator take-over {me} --terminal <自己的 handle>")
     print(f"{p['coordinator']['successor_minutes']} 分鐘內沒接上就跑 coordinator abort 照常處理")
     return OK
@@ -234,7 +249,8 @@ def cmd_take_over(args) -> int:
     print(f"未處理的事件 {len(pending)} 個" + (f"（seq {pending[0]['seq']}～{pending[-1]['seq']}）" if pending else ""))
     if handle := old.get("terminal_handle"):
         print(f"舊 terminal {handle}：先讀畫面與沒送出的草稿，有使用者交代就補到治理單，閒置後再關")
-        print(shlex.join(["orca", "terminal", "read", "--terminal", handle, "--screen", "--json"]))
+        if p["dispatch"]["backend"] == "orca":
+            print(shlex.join(["orca", "terminal", "read", "--terminal", handle, "--screen", "--json"]))
     return OK
 
 
@@ -266,6 +282,9 @@ def cmd_status(args) -> int:
 
 
 def register(sub) -> None:
+    c = sub.add_parser("whoami", help="印出這個 session 的 id、branch 與 HEAD")
+    c.add_argument("--session", help="預設讀環境變數")
+    c.set_defaults(run=cmd_whoami)
     c = sub.add_parser("coordinator", help="單一協調者：心跳、換手、接手")
     s = c.add_subparsers(dest="sub", required=True)
 
