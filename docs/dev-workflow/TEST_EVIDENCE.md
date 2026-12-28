@@ -4,8 +4,8 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 230 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 230 項通過 |
+| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 254 項通過 |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 254 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 通過，沒有跳過的項目；1.1.0 的執行見 [PR #4](https://github.com/YiCheng0608/workflow/pull/4)，1.0.0 見[實際接通](#實際接通) |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
@@ -37,6 +37,7 @@
 | 測試名稱沒對到任何一項就失敗；跳過的項目會列出來 | `test_docs.Runner` |
 | repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
+| 寫不進去的 `.git`、資料目錄：`preflight` 與 `doctor` 指出位置，`dispatch` 先拒絕、什麼都不建，訊息不是 traceback；Codex 最少的 `--add-dir` 不含家目錄；審查 session 不當成工程師但照樣攔截；已結案的單沒有 session 事件；`git` backend 不印 orca 命令、`orca` 照舊 | `test_access` |
 | 發布、回退、授權、研究、hook | `test_operations` |
 | 手冊的命令、連結、設定鍵、模板都能用 | `test_docs` |
 
@@ -51,7 +52,29 @@
 | 丙、丁：README 的安裝與初始化區塊原樣貼進互動的 zsh（`-f -i`，沒開 `INTERACTIVE_COMMENTS`）與 bash | 裝好、設定與 hook 都寫入、`doctor` 沒有問題 |
 | 舊版 | 用 `aad049f` 的安裝器連結 8 個 Skill 再更新 clone：1 個仍可用、7 個失效並列出；換成複本、照印出的命令刪連結、裝回舊版。1.0.0 的複本更新到 1.1.0 再還原，設定不變 |
 
-hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件；這一版沒有再開真的 Claude Code 或 Codex session。那兩者的結果見下節，用的是 1.0.0，hook 的判斷程式沒有改。
+hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的 session 見下節。
+
+## 真實 session 1.1.0
+
+2026-12-28～29，macOS，兩個暫存專案，`git` backend。模型、CLI、git 與工具都是真的；GitHub 是本機替身（CI 結論由在該 commit 執行測試與 `pr-check` 得出），「正式環境」是暫存目錄。
+
+**Claude Code 2.1.358**（`claude -p`，修正前的 `f24c112`）：建單到換手全程由模型執行；hook 20 條擋 14、放行 6，都符合預期，worktree 裡也有效。之後的修正沒有再用 Claude Code 跑。
+
+**Codex 0.180.0**（`codex exec`，gpt-6.3-astra，`787f88a` 與 `fbf39c1`）：每個 session 都是 `workspace-write`、`approval_policy=never`、沒有網路，需要時只加那個專案自己的 `.git`。統籌、工程師、審查與接手的統籌各自是獨立的 session：
+
+| 步驟 | 結果 |
+| --- | --- |
+| 新專案，不加 `--add-dir` | `init`、`triage` 成功；安裝被沙箱擋下（`.agents` 受保護），`preflight` 與 `doctor` exit 2 並列出寫不進去的位置。安裝與 `hook-config --write` 要由使用者在沙箱外跑 |
+| 資料目錄在家目錄，不加 `--add-dir` | `coordinator start` exit 2，印出位置與做法，沒有 traceback |
+| 統籌 | `preflight`、`doctor`、接替過期的統籌、`git fetch`、補匯已關的 Issue、`close --apply`、建單、正式派工 |
+| 工程師，在 worktree | `whoami`、開工回報、實作、測試、commit、push、開 PR，兩個檢查綠。`--add-dir` 只列 `.git` 時 commit 被擋，加上 `.git/worktrees/<名稱>` 才成功 |
+| 獨立審查，全新 session，帶 `DEVFLOW_ROLE=reviewer` | 沒有留言、沒有改檔，必修 0 項 |
+| 合併 | 沒有審查時拒絕；落後時照印出的命令 update-branch，沿用原審查，鎖新 HEAD 合併 |
+| 結案 | 缺存證時拒絕；補上 `SHA256SUMS` 後清掉 worktree、branch 與暫存，沒有多餘的工程師事件 |
+| 發布、回退 | 自己打 tag 並推上；執行中 job、讀回不符、沒部署過的版本都拒絕；發布與回退都讀回並記錄 |
+| 換手 | `handoff`、`take-over`、`events poll`、`notify` 沒有印 orca 命令；舊 session 再當統籌被拒 |
+
+Codex 的 hook 沒有驗到攔截：使用者核可還沒生效時，真的 `codex exec` 照跑 `cat .env.hook-check`，專案沒信任只在 stderr 警告一行。所以審查 session 略過留言提醒，目前只有自動測試證明。
 
 ## 實際接通
 
@@ -76,7 +99,7 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件；這一
 
 - 沒有合併過真的 PR，`close` 沒有對真的 GitHub 與 `orca worktree rm` 跑過。
 - 本人授權只驗了拒絕；同意要由使用者在互動終端機輸入。
-- Codex 沒有接真實模型，也沒有驗過在畫面按下核可之後的狀態。Linux 只有 CI 跑過測試；Windows 沒有實測。
+- 沒有驗過 Codex 核可 hook 之後的攔截。Linux 只有 CI 跑過測試；Windows 沒有實測。
 - 主線規則（必要檢查、禁止強推）要由使用者在 GitHub 設。
 - 沒有正式部署、沒有常駐輪詢：事件要由統籌或另外的排程定期匯入快照並跑 `events poll`。
 
