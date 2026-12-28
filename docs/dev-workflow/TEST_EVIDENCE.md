@@ -4,8 +4,8 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 219 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 219 項通過 |
+| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 228 項通過 |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 228 項通過 |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 1.0.0 通過，見[實際接通](#實際接通)；1.1.0 還沒在 Actions 跑過 |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
@@ -32,6 +32,8 @@
 | 安裝：四個位置、重跑不改檔、更新前備份並照印出的命令還原、舊連結辨識但不刪、別人的東西不動 | `test_setup.Installing` |
 | `init` 讀 repo 與主線、借範本不借身分；`doctor` 查審查路徑、CI 名稱、hook 與沒提交的檔；沒設產品路徑時不當成文件 | `test_setup` 的 `Init`、`Doctor` |
 | `hook-config --write` 保留既有設定；monorepo 子專案的 hook 與 CI 位置 | `test_setup` 的 `WriteHooks`、`Monorepo`、`CiConfig` |
+| README 每個命令區塊貼進互動 zsh 與 bash，命令收到的參數正好是寫的那些；沒有行尾註解與佔位字 | `test_docs.Pasted` |
+| 測試名稱沒對到任何一項就失敗 | `test_docs.Runner` |
 | repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 發布、回退、授權、研究、hook | `test_operations` |
@@ -39,12 +41,13 @@
 
 ## 照文件實跑 1.1.0
 
-2026-12-28，macOS，隔離的 `HOME`。直接取出 README 的命令區塊執行，GitHub 網址以 git 的 `insteadOf` 導到本機的這個版本；28 項全過。
+2026-12-28，macOS，隔離的 `HOME`。直接取出 README 的命令區塊執行，GitHub 網址以 git 的 `insteadOf` 導到本機的這個版本；30 項全過。
 
 | 專案 | 涵蓋 |
 | --- | --- |
 | 甲：路徑有中文與空格、主線 `main`、`claude-project`、已有 `settings.json` | 安裝、重跑、`init`、`hook-config --write`、`doctor`、`ci-config`、hook 命令擋 `.env` 與強推並放行 `ls`、linked worktree、搬移專案 |
 | 乙：主線 `develop`、`packages/` 與中文高風險目錄、`codex-project` | 同樣的初始化、hook 命令、CI 路徑、三類分流 |
+| 丙、丁：README 的安裝與初始化區塊原樣貼進互動的 zsh（`-f -i`，沒開 `INTERACTIVE_COMMENTS`）與 bash | 裝好、設定與 hook 都寫入、`doctor` 沒有問題 |
 | 舊版 | 用 `aad049f` 的安裝器連結 8 個 Skill 再更新 clone：1 個仍可用、7 個失效並列出；換成複本、照印出的命令刪連結、裝回舊版。1.0.0 的複本更新到 1.1.0 再還原，設定不變 |
 
 hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件；這一版沒有再開真的 Claude Code 或 Codex session。那兩者的結果見下節，用的是 1.0.0，hook 的判斷程式沒有改。
