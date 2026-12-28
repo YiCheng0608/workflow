@@ -1,11 +1,15 @@
 """文件寫的命令、連結與模板都要能用。"""
 
+import json
 import re
 import shlex
+import shutil
+import subprocess
+import sys
 import unittest
 
 from flow import Flow
-from helper import SKILL
+from helper import SKILL, Sandbox
 
 ROOT = SKILL.parents[2]
 DOCS = [*SKILL.rglob("*.md"), *ROOT.glob("*.md"), *(ROOT / "docs" / "dev-workflow").glob("*.md")]
@@ -72,6 +76,99 @@ class Docs(unittest.TestCase):
         head = text.split("---\n")[1]
         self.assertRegex(head, r"^name: dev-workflow\ndescription: .{50,1024}\n$")
         self.assertLess(len(text.splitlines()), 120)
+
+
+class Pasted(Sandbox):
+    """程式碼區塊整段貼進互動 shell，每個命令收到的參數要正好是寫的那些。zsh 互動模式預設不認 # 註解。"""
+    BLOCKS = [(doc, b) for doc in DOCS for b in re.findall(r"^ *```(?:sh|bash|zsh|shell)\n(.*?)^ *```", doc.read_text(encoding="utf-8"), re.S | re.M)]
+    SKILL_PY = "/.claude/skills/dev-workflow/scripts/devflow.py"
+    CLONE = ["git", "clone", "-q", "--depth", "1", "https://github.com/YiCheng0608/workflow.git", "SRC"]
+
+    def test_no_comments_or_placeholders(self):
+        self.assertGreater(len(self.BLOCKS), 5)
+        for doc, block in self.BLOCKS:
+            self.assertNotRegex(block, r"(?m)(?:^|\s)#", doc.name)
+            self.assertNotRegex(block, r"<[^>\n]+>|…", doc.name)
+
+    def expected(self):
+        top = ["git", "rev-parse", "--show-toplevel"]
+        tool = lambda *a: [top, ["python3", "TOP" + self.SKILL_PY, *a]]  # noqa: E731
+        return {
+            "--target claude-project\n": [self.CLONE, ["install.sh", "--target", "claude-project"]],
+            "claude-project --replace": [self.CLONE, ["install.sh", "--target", "claude-project", "--replace"]],
+            "D init": [*tool("init", "--product", "src/", "--high-risk", "migrations/"),
+                       *tool("hook-config", "--provider", "claude", "--scope", "project", "--write"), *tool("doctor")],
+            "ci-config": [*tool("ci-config", "--write"), ["gh", "label", "create", "independent-review"]],
+            "workflow-old": [["git", "clone", "https://github.com/YiCheng0608/workflow.git", "workflow-old"],
+                             ["git", "checkout", "aad049f"], ["install.sh"]],
+            "simulate.py": [["python3", "-B", "tests/dev-workflow/run.py"], ["python3", "-B", "tests/dev-workflow/simulate.py"]],
+        }
+
+    def paste(self, shell, text):
+        """真的用互動模式讀進去；git、gh、python3、install.sh 換成只記參數的假命令。"""
+        bin_, log, top = self.box / "bin", self.box / "log", self.box / "專 案"
+        shutil.rmtree(top, ignore_errors=True)
+        for folder in (bin_, top):
+            folder.mkdir(exist_ok=True)
+        log.write_text("", encoding="utf-8")
+        fake = f"#!{sys.executable}\n" + """import json, os, sys
+from pathlib import Path
+me, args = Path(sys.argv[0]), sys.argv[1:]
+if me.name != "mktemp":
+    with open(os.environ["LOG"], "a", encoding="utf-8") as f:
+        f.write(json.dumps([me.name, *args]) + "\\n")
+if args[:1] == ["rev-parse"]:
+    print(os.environ["TOP"])
+if me.name == "mktemp":
+    import tempfile
+    print(tempfile.mkdtemp(dir=os.environ["BOX"]))
+if args[:1] == ["clone"]:
+    to = Path(args[-1])
+    to.mkdir(exist_ok=True)
+    (to / "install.sh").symlink_to(me.resolve())
+"""
+        for name in ("git", "gh", "python3", "mktemp"):
+            (bin_ / name).write_text(fake, encoding="utf-8")
+            (bin_ / name).chmod(0o755)
+        env = {**self.env, "PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(log), "TOP": str(top), "BOX": str(self.box)}
+        subprocess.run(shell, cwd=top, env=env, input=text + "\nexit\n", capture_output=True, text=True, encoding="utf-8", timeout=60)
+        rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+        return [["SRC" if r[1:2] == ["clone"] and i == len(r) - 1 and x.startswith(str(self.box)) else x.replace(str(top), "TOP")
+                 for i, x in enumerate(r)] for r in rows]
+
+    def test_each_block_passes_exactly_what_is_written(self):
+        shells = [[x, *more] for x, *more in (("bash", "--noprofile", "--norc", "-i"), ("zsh", "-f", "-i")) if shutil.which(x)]
+        self.assertTrue(shells)
+        used = set()
+        define = next(line for _, b in self.BLOCKS for line in b.splitlines() if line.startswith("D() "))
+        for doc, block in self.BLOCKS:
+            want = [k for k in self.expected() if k in block]
+            self.assertEqual(len(want), 1, f"{doc.name} 有沒列進測試的命令：{block}")
+            used.add(want[0])
+            for shell in shells:
+                with self.subTest(shell[0], block=want[0]):
+                    self.assertEqual(self.paste(shell, block if define in block else f"{define}\n{block}"), self.expected()[want[0]])
+        self.assertEqual(used, set(self.expected()))
+
+    def test_the_harness_notices_a_trailing_comment(self):
+        if not shutil.which("zsh"):
+            self.skipTest("沒有 zsh")
+        self.assertEqual(self.paste(["zsh", "-f", "-i"], "gh label create x   # 說明"), [["gh", "label", "create", "x", "#", "說明"]])
+
+
+class Runner(unittest.TestCase):
+    def run_py(self, *args):
+        return subprocess.run([sys.executable, "-B", str(ROOT / "tests" / "dev-workflow" / "run.py"), *args], capture_output=True, text=True, encoding="utf-8")
+
+    def test_a_name_that_matches_nothing_is_a_failure(self):
+        for args in (["#", "全部測試"], ["Docs.test_frontmatter", "沒有這項"]):
+            done = self.run_py(*args)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("沒有執行任何測試", done.stderr)
+            self.assertNotIn("0 批失敗", done.stdout)
+        done = self.run_py("Docs.test_frontmatter")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("：1 項，0 批失敗", done.stdout)
 
 
 class OnlyThisSkill(unittest.TestCase):

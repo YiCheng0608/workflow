@@ -1,4 +1,4 @@
-# 照 .claude/skills/dev-workflow/assets/ci/github-pr.yml；job 名稱 pr 是 .devflow/workflow.json 的必要檢查。
+# 由 .claude/skills/dev-workflow/assets/ci/github-pr.yml 而來；job 名稱 pr 是 .devflow/workflow.json 的必要檢查。
 name: PR
 on:
   pull_request:

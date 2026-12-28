@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 from . import __version__, config, install, intake, paths
-from .util import OK, REFUSED, SETUP, DevflowError, read_json, read_text, write_json
+from .util import OK, REFUSED, SETUP, DevflowError, read_json, read_text, write_atomic, write_json
 
 TOOLS = {
     "git": "必要",
@@ -62,31 +62,62 @@ def _paths_report(p, files: list[str]) -> tuple[list[str], list[str], dict[str, 
 
 # --- CI
 
-def _jobs(text: str) -> list[tuple[str, bool]]:
-    """[(檢查名稱, 後面會不會接別的字)]；只認常見的區塊寫法，不是完整的 YAML 解析。"""
-    out, inside, job, level, field = [], False, None, 0, 0
+def _lines(text: str):
+    """(縮排, 內容)；去掉註解與空行。"""
     for line in text.splitlines():
-        bare = line.split(" #")[0].rstrip()
-        if not bare or bare.lstrip().startswith("#"):
-            continue
-        indent = len(bare) - len(bare.lstrip())
+        bare = re.sub(r"(?:^|\s)#.*", "", line).rstrip()
+        if bare:
+            yield len(bare) - len(bare.lstrip()), bare.strip()
+
+
+def _key(text: str) -> tuple[str, str]:
+    key, _, value = text.partition(":")
+    return key.strip().strip("'\""), value.strip()
+
+
+def _jobs(text: str) -> list[tuple[str, bool]]:
+    """[(檢查名稱, 後面會不會接別的字)]；只認常見的區塊寫法，不是完整的 YAML 解析。
+    會接別的字的只有 job 自己的 uses（可重用的 workflow）與 strategy.matrix；step 裡的同名欄位不算。"""
+    out, inside, level, field, parent = [], False, 0, 0, ""
+    for indent, bare in _lines(text):
+        key, value = _key(bare)
         if not indent:
-            inside, level = bare == "jobs:", 0
+            inside, level = key == "jobs", 0
             continue
         if not inside:
             continue
         level = level or indent
-        key, _, value = bare.strip().partition(":")
         if indent == level:
-            job, field = [key.strip("'\""), False], 0
-            out.append(job)
-        elif job:
-            field = field or indent
-            if indent == field and key == "name":
-                job[0] = value.strip().strip("'\"")
-            elif key in ("matrix", "uses") and (indent > field or key == "uses" and indent == field):
-                job[1] = True
+            field, parent = 0, ""
+            out.append([key, False])
+            continue
+        field = field or indent
+        if indent == field:
+            parent = key
+            if key == "name":
+                out[-1][0] = value.strip("'\"")
+            elif key == "uses" or key == "strategy" and "matrix" in value:
+                out[-1][1] = True
+        elif parent == "strategy" and key == "matrix":
+            out[-1][1] = True
     return [(name, more) for name, more in out]
+
+
+def _events(text: str) -> set[str]:
+    """workflow 的 on 列了哪些事件；分支等條件不算。"""
+    out, inside, level = set(), False, 0
+    for indent, bare in _lines(text):
+        key, value = _key(bare)
+        if not indent and not (inside and bare.startswith("- ")):
+            inside, level = key == "on", 0
+            if inside:
+                out |= set(re.findall(r"\w+", value))
+            continue
+        if inside:
+            level = level or indent
+            if indent == level:
+                out.add(key[2:].strip() if key.startswith("- ") else key)
+    return out
 
 
 def _ci_report(p) -> list[str]:
@@ -103,7 +134,7 @@ def _ci_report(p) -> list[str]:
     named = {(m[1].strip().strip("'\"") if (m := re.search(r"^name:\s*(.+?)\s*(?: #.*)?$", t, re.M)) else f.name): t for f, t in files.items()}
     if base not in named:
         out.append(f"review.base_ci_workflow 的「{base}」不是任何 workflow 的名稱（有 {'、'.join(named)}）；主線 CI 會查不到")
-    elif not re.search(r"\bpush\b", named[base]):
+    elif "push" not in _events(named[base]):
         out.append(f"workflow「{base}」沒有在 push 時跑，主線不會有 CI 結果")
     return out
 
@@ -117,23 +148,49 @@ def _hook_files(provider: str, project: Path) -> tuple[list[Path], Path]:
     return [project / ".codex" / "hooks.json"], paths.codex_home() / "hooks.json"
 
 
+def _hook_commands(file: Path) -> list[str]:
+    """設定檔裡屬於這個 Skill 的 hook 命令。"""
+    if not file.is_file() or not OUR_HOOK.search(read_text(file, "hook 設定")):
+        return []
+    found = []
+
+    def walk(value) -> None:
+        if isinstance(value, dict):
+            if isinstance(value.get("command"), str) and OUR_HOOK.search(value["command"]):
+                found.append(value["command"])
+            value = list(value.values())
+        if isinstance(value, list):
+            for x in value:
+                walk(x)
+    walk(read_json(file, "hook 設定"))
+    return found
+
+
 def _hook_report(p) -> tuple[list[str], list[str], list[Path]]:
     """(問題, 提醒, 有我們 hook 的專案設定檔)"""
+    problems, warnings, shared, active = [], [], [], set()
+    for provider in ("claude", "codex"):
+        mine, user = _hook_files(provider, p.root)
+        places = paths.hook_places(provider, p.root) + paths.hook_places(provider, None)
+        for f in (*mine, user):
+            try:
+                commands = _hook_commands(f)
+            except DevflowError as e:
+                warnings.append(f"看不出 hook 指到哪裡：{e}")
+                commands = ["?"]
+            if not commands:
+                continue
+            active.add(provider)
+            if f != user:
+                shared.append(f)
+            for shown, folder in places:
+                place = folder / paths.SKILL_NAME
+                if any(f'"{shown}/' in c for c in commands) and not (place / "scripts" / "devflow.py").is_file():
+                    problems.append(f"{f} 的 hook 指到 {place}，但那裡沒有 Skill：代理的每個工具都會被擋。裝回去，或從設定檔拿掉這個 hook")
     provider = p["dispatch"]["provider"]
-    if provider not in ("claude", "codex"):
-        return [], [], []
-    def has(f: Path) -> bool:
-        return f.is_file() and bool(OUR_HOOK.search(read_text(f, "hook 設定")))
-    mine, user = _hook_files(provider, p.root)
-    shared = [f for f in mine if has(f)]
-    problems, warnings = [], []
-    shown, folder = paths.hook_places(provider, p.root)[0]
-    for f in shared:
-        if shown in json.dumps(read_json(f, "hook 設定"), ensure_ascii=False).replace("\\\\", "\\") and not (folder / paths.SKILL_NAME / "scripts" / "devflow.py").is_file():
-            problems.append(f"{f} 的 hook 指到專案裡的 Skill，但 {folder / paths.SKILL_NAME} 不在：代理的每個工具都會被擋")
-    if not shared and not has(user):
+    if provider in ("claude", "codex") and provider not in active:
         warnings.append(f"沒有 hook：強推、直推主線、讀 .env 這些只剩文件規定。跑 devflow.py hook-config --provider {provider} --scope <project 或 user> --write")
-    elif provider == "codex":
+    if "codex" in active:
         warnings.append("Codex 的 hook 要由使用者在互動畫面用 /hooks 核可才會執行，這裡看不出核可了沒；請代理執行 cat .env.hook-check 確認")
     return problems, warnings, shared
 
@@ -290,7 +347,17 @@ def cmd_ci_config(args) -> int:
     text = read_text(paths.skill_root() / "assets" / "ci" / "github-pr.yml", "CI 範例")
     call = shlex.quote(f"{inner}{home}/{paths.SKILL_NAME}/scripts/devflow.py") + (f" --project {shlex.quote(inner)}" if inner else "")
     text = text.replace(f".claude/skills/{paths.SKILL_NAME}/scripts/devflow.py", call)
-    print(text, end="")
+    if not args.write:
+        print(text, end="")
+        return OK
+    file = _top(project) / ".github" / "workflows" / "pr.yml"
+    if file.is_file():
+        if read_text(file, "既有的 workflow") != text:
+            raise DevflowError(f"{file} 已存在而且內容不同，沒有改動；自己併進去，或不加 --write 印出來另存", REFUSED)
+        print(f"已經是這份內容，沒有改動：{file}")
+    else:
+        write_atomic(file, text)
+        print(f"寫入 {file}")
     return OK
 
 
@@ -301,4 +368,6 @@ def register(sub) -> None:
     c.add_argument("--scope", choices=("project", "user"), required=True, help="Skill 裝在專案還是使用者目錄")
     c.add_argument("--write", action="store_true", help="直接併進設定檔：保留既有內容，改之前先備份")
     c.set_defaults(run=cmd_hook_config)
-    sub.add_parser("ci-config", help="印出 PR 檢查的 GitHub Actions 設定，放到 .github/workflows/pr.yml").set_defaults(run=cmd_ci_config)
+    c = sub.add_parser("ci-config", help="印出 PR 檢查的 GitHub Actions 設定")
+    c.add_argument("--write", action="store_true", help="寫到 .github/workflows/pr.yml；已有不同內容時不動")
+    c.set_defaults(run=cmd_ci_config)

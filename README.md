@@ -110,6 +110,7 @@ Codex 不執行沒核可的 hook，`codex exec` 也不會提示，等於沒有�
 | `treated_as_docs` | 目前會當成文件的位置與檔數，可以不開 Issue。**看到程式目錄在裡面，就補進 `product_paths`** |
 | 對不到任何已追蹤的檔 | 路徑寫錯。目錄要以 `/` 結尾，從 Git repo 根目錄寫（monorepo 也是） |
 | `required_checks`、`base_ci_workflow` 找不到 | 名稱和 CI 對不上，見下節 |
+| hook 指到的位置沒有 Skill | 代理的每個工具都會被擋。重新安裝，或從設定檔拿掉那個 hook |
 | Codex 的 hook 要核可 | `doctor` 看不到核可狀態，裝了就會提醒，用 `cat .env.hook-check` 確認 |
 
 ## CI
@@ -125,13 +126,14 @@ Codex 不執行沒核可的 hook，`codex exec` 也不會提示，等於沒有�
 
 用 matrix 時，加一個 `needs` 全部測試的彙總 job 比較好管，參考這個 repo 的 [ci.yml](.github/workflows/ci.yml)。
 
-**PR 內容檢查**（選用，要專案安裝）。檢查本文、AC 結果與 label：
+**PR 內容檢查**（選用，要專案安裝）。檢查本文、AC 結果與 label。`D` 是快速開始第 2 步定義的，換了 terminal 要先重貼那一行：
 
 ```sh
-mkdir -p .github/workflows
-[ -e .github/workflows/pr.yml ] && echo "已經有 pr.yml，改存別的檔名" || D ci-config > .github/workflows/pr.yml
-gh label create independent-review   # 高風險 PR 用的 label，已經有就跳過
+D ci-config --write
+gh label create independent-review
 ```
+
+第一行寫 `.github/workflows/pr.yml`，已有不同內容的同名檔時拒絕、不覆蓋。第二行建高風險 PR 用的 label，已經有就跳過。
 
 不裝這個就把 `pr` 從 `required_checks` 拿掉。
 
@@ -148,7 +150,7 @@ SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/work
 - 換掉之前先備份到 `${XDG_STATE_HOME:-~/.local/state}/dev-workflow/backups/`，並印出還原命令。備份不會自動清。
 - 專案安裝也可以直接用 Git 還原那個目錄。
 - 不動 `.devflow/`、資料目錄與其他 Skill。`init` 重跑也不改既有設定；`hook-config --write` 只換自己的 hook，其他設定照舊並先備份。
-- 更新後跑一次 `D doctor`，新版會多檢查幾項。1.1.0 起，`review.product_paths` 沒設時改動一律當成產品，以前當成文件。
+- 更新後跑一次 `D doctor`（`D` 見快速開始第 2 步），新版會多檢查幾項。1.1.0 起，`review.product_paths` 沒設時改動一律當成產品，以前當成文件。
 
 `"$SRC/install.sh" --check` 列出裝在哪裡、哪一版、有沒有舊連結，不改任何檔。
 
@@ -162,13 +164,13 @@ SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/work
 
 處理方式：
 
-1. `./install.sh --check` 列出舊連結與各自的刪除命令。來源看不出是這個 repo 的會註明，自己確認過再刪。安裝器不會幫你刪。
+1. `./install.sh --check` 列出舊連結與各自的刪除命令。來源看不出是這個 repo 的會註明，自己確認過再刪。安裝器不會幫你刪。以前用 `--target <自訂目錄>` 裝的不在掃描範圍，要自己用 `ls -l <自訂目錄>` 看。
 2. 要把 `dev-workflow` 換成獨立複本：`./install.sh --target claude-user --replace`（Codex 是 `codex-user`）。只換掉連結，不動 clone，並印出還原命令。
 3. 還要用舊的 Skill：在另一個 clone 停在移除前的版本，用那一版的安裝器：
 
    ```sh
-   git clone https://github.com/YiCheng0608/workflow.git <放舊版的目錄>
-   cd <放舊版的目錄> && git checkout aad049f && ./install.sh
+   git clone https://github.com/YiCheng0608/workflow.git workflow-old
+   cd workflow-old && git checkout aad049f && ./install.sh
    ```
 
    同名的連結不會被覆蓋，先照第 1 步刪掉失效的。這一版也會連結舊的 `dev-workflow`；那個位置已經有新版時它會跳過。
@@ -196,8 +198,8 @@ SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/work
 ## 開發
 
 ```sh
-python3 -B tests/dev-workflow/run.py        # 全部測試，可加名稱片段只跑一部分
-python3 -B tests/dev-workflow/simulate.py   # 從安裝到換手的整條流程
+python3 -B tests/dev-workflow/run.py
+python3 -B tests/dev-workflow/simulate.py
 ```
 
-只用 Python 標準庫。修改 Skill 的規則見 [CLAUDE.md](CLAUDE.md)。
+第一行跑全部測試，最後印出項數；加名稱片段只跑一部分，例如 `test_setup`，沒有符合的會直接失敗。第二行跑從安裝到換手的整條流程。只用 Python 標準庫。修改 Skill 的規則見 [CLAUDE.md](CLAUDE.md)。

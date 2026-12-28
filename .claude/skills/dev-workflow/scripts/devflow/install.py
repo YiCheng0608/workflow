@@ -150,7 +150,10 @@ def old_links(folders: list[Path]) -> list[str]:
 
 
 def places(project: Path | None) -> dict[str, Path]:
-    return {**paths.install_targets(project), "codex-user（舊位置）": paths.codex_home() / "skills"}
+    out = {**paths.install_targets(project), "codex-user（舊位置）": paths.codex_home() / "skills"}
+    if os.environ.get("CLAUDE_CONFIG_DIR"):  # 舊安裝器不看這個變數
+        out["claude-user（預設位置）"] = paths.home() / ".claude" / "skills"
+    return out
 
 
 def check(project: Path | None) -> list[str]:

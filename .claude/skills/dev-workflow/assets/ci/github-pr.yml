@@ -1,4 +1,4 @@
-# PR 內容檢查：用 devflow.py ci-config 印出來，放到 .github/workflows/pr.yml；job 名稱 pr 要在 review.required_checks。
+# PR 內容檢查：由 devflow.py ci-config 產生，放在 .github/workflows/pr.yml；job 名稱 pr 要在 review.required_checks。
 # 前提是 Skill 裝在專案裡並已提交；個人安裝的那份 CI 讀不到。
 name: PR
 on:

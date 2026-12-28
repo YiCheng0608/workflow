@@ -126,6 +126,12 @@ class Installing(Sandbox):
         self.sh("--target", "claude-user", "--replace")
         self.assertTrue((self.target / "SKILL.md").is_file())
 
+    def test_old_links_are_found_when_claude_uses_another_folder(self):
+        self.old_clone()
+        out = self.sh("--check", CLAUDE_CONFIG_DIR=str(self.box / "另 設"))
+        self.assertIn("舊 Skill 的連結 7 個", out)
+        self.assertIn("claude-user（預設位置）：連結", out)
+
     def test_a_link_to_something_else_is_left_alone(self):
         other = self.box / "別的"
         other.mkdir()
@@ -277,6 +283,50 @@ class Doctor(Sandbox):
         self.look(files={".github/workflows/ci.yml": self.CI.replace("  push:\n    branches: [master]\n", "")})
         self.assertIn("沒有在 push 時跑", self.said)
 
+    STEPS = "name: CI\non: [push, pull_request]\njobs:\n  required:\n    steps:\n%s\n  pr:\n    runs-on: x\n"
+
+    def test_a_step_with_a_name_and_uses_is_not_a_reusable_workflow(self):
+        for steps in ("      - name: co\n        uses: actions/checkout@v4\n        with:\n          matrix: 1",
+                      "      - uses: actions/checkout@v4\n        name: co",
+                      "    - name: co\n      uses: actions/checkout@v4",
+                      "      - run: |\n          matrix: x\n          uses: y"):
+            with self.subTest(steps):
+                self.look(files={".github/workflows/ci.yml": self.STEPS % steps})
+                self.assertNotIn("找不到同名", self.said)
+                self.look(files={".github/workflows/ci.yml": self.STEPS % steps}, required_checks=["required", "co", "lint"])
+                self.assertIn("co、lint 在", self.said)
+                self.assertIn("（有 required、pr）", self.said)
+
+    def test_a_reusable_workflow_or_a_matrix_changes_the_name(self):
+        for job in ("    uses: ./.github/workflows/t.yml", "    strategy:\n      fail-fast: false\n      matrix:\n        v: [1]",
+                    "    strategy: {matrix: {v: [1]}}"):
+            with self.subTest(job):
+                ci = {".github/workflows/ci.yml": f"name: CI\non: push\njobs:\n  t:\n    name: 測試\n{job}\n"}
+                self.look(files=ci, required_checks=["測試 / a" if "uses" in job else "測試 (1)"])
+                self.assertNotIn("找不到同名", self.said)
+                self.look(files=ci, required_checks=["測試", "t"])
+                self.assertIn("測試、t 在", self.said)
+
+    def test_only_the_trigger_counts_as_push(self):
+        rest = "jobs:\n  required:\n    steps:\n      - run: docker push x\n  pr:\n    runs-on: x\n"
+        for on, good in (("on: push", True), ("on: [pull_request, push]", True), ("on:\n  - push", True), ("on:\n- push", True), ("'on':\n  push:", True),
+                         ("on: pull_request  # push 之後再加", False), ("on:\n  # push:\n  pull_request:\n    branches: [push]", False)):
+            with self.subTest(on):
+                self.look(files={".github/workflows/ci.yml": f"name: CI\n{on}\n{rest}"})
+                self.assertEqual("沒有在 push 時跑" not in self.said, good)
+
+    def test_a_personal_hook_without_its_skill_is_a_problem(self):
+        self.look()
+        for provider, env in (("claude", {}), ("codex", {}), ("claude", {"CLAUDE_CONFIG_DIR": str(self.box / "另 設")})):
+            with self.subTest(provider, env=env):
+                self.cli("install", "--target", f"{provider}-user", env=env)
+                self.cli("hook-config", "--provider", provider, "--scope", "user", "--write", env=env)
+                self.assertEqual(self.js("doctor", env=env)["problems"], [])
+                place = (self.box / "另 設" if env else self.home / f".{'claude' if provider == 'claude' else 'agents'}") / "skills" / "dev-workflow"
+                shutil.move(str(place), str(self.box / "移走"))
+                self.assertIn(f"{place}，但那裡沒有 Skill", " ".join(self.js("doctor", env=env, code=2)["problems"]))
+                shutil.move(str(self.box / "移走"), str(place))
+
     def test_a_project_without_ci(self):
         self.repo(self.box / "p")
         self.assertIn("沒有 .github/workflows", " ".join(self.js("doctor", env={"DEVFLOW_TOOL_ORCA": GIT})["warnings"]))
@@ -408,12 +458,22 @@ class CiConfig(Sandbox):
     def test_it_follows_the_install_and_refuses_a_personal_one(self):
         self.repo(self.box / "p")
         self.cli("install", "--target", "claude-user")
+        self.cli("ci-config", "--write", code=1)
+        self.assertFalse((self.root / ".github").exists())
         self.cli("ci-config", code=1)
         self.assertIn("CI 讀不到", self.err)
         self.cli("install", "--target", "codex-project")
         self.assertIn("python3 .agents/skills/dev-workflow/scripts/devflow.py pr-check", self.cli("ci-config"))
         self.cli("install", "--target", "claude-project")
-        self.assertEqual(self.cli("ci-config"), (SKILL / "assets" / "ci" / "github-pr.yml").read_text(encoding="utf-8"))
+        sample = (SKILL / "assets" / "ci" / "github-pr.yml").read_text(encoding="utf-8")
+        self.assertEqual(self.cli("ci-config"), sample)
+        file = self.root / ".github" / "workflows" / "pr.yml"
+        self.assertIn("寫入", self.cli("ci-config", "--write"))
+        self.assertEqual(file.read_text(encoding="utf-8"), sample)
+        self.assertIn("沒有改動", self.cli("ci-config", "--write"))
+        file.write_text("name: 我的\n", encoding="utf-8")
+        self.cli("ci-config", "--write", code=1)
+        self.assertEqual(file.read_text(encoding="utf-8"), "name: 我的\n")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@
    設定放好不等於生效，開新的 session 驗一次：
    - Codex 的專案 hook 要先信任專案；所有 hook 都要由使用者在互動畫面親自核可（出現「Hooks need review」，或輸入 `/hooks`），代理不能代為核可，也不要用略過核可的參數。沒核可時 `codex exec` 不提示、不執行 hook，等於沒有防護；所以先核可，再用 `codex exec`。
    - 請代理執行 `cat .env.hook-check`。這個檔不存在，沒生效也不會有影響：看到「dev-workflow 擋下」是生效，看到找不到檔案是沒生效。每一種用法（互動、`exec`、worktree）各驗一次。
-4. CI：專案的測試要在 PR 與主線 push 都跑，把實際名稱填進 `review.required_checks` 與 `review.base_ci_workflow`。`D ci-config` 印出檢查 PR 內容的 workflow，存成 `.github/workflows/pr.yml`；Skill 要裝在專案裡並已提交，個人安裝的那份 CI 讀不到。不用它就把 `pr` 從 `required_checks` 拿掉。高風險 PR 要用的 label 先建好：`gh label create independent-review`。
+4. CI：專案的測試要在 PR 與主線 push 都跑，把實際名稱填進 `review.required_checks` 與 `review.base_ci_workflow`。`D ci-config --write` 把檢查 PR 內容的 workflow 寫到 `.github/workflows/pr.yml`，已有不同內容時拒絕，不加 `--write` 只印出來；Skill 要裝在專案裡並已提交，個人安裝的那份 CI 讀不到。不用它就把 `pr` 從 `required_checks` 拿掉。高風險 PR 要用的 label 先建好：`gh label create independent-review`。
 5. `D doctor`：`problems` 是空的（exit 0）才算好；`warnings` 逐項看過；`treated_as_docs` 是目前會當成文件、不要求 Issue 的位置，不該有程式目錄。它看設定與檔案，看不到 Codex 核可了沒，也不會連到 GitHub 核對檢查名稱。
 6. 用 PR 把 `.devflow/`、專案裡的 Skill 與 hook 設定合併進主線，再派工。
 7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時 `snapshot commands` 印的 `gh run list` 會失敗，匯入時不給 `--runs`，檢查前先跑一次完整的 `git fetch`。
