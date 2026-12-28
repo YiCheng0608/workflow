@@ -180,6 +180,14 @@ class Init(Sandbox):
         self.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
         self.assertEqual(self.init()["base_branch"], "develop")
 
+    def test_without_a_remote_head_only_a_clear_answer_is_taken(self):
+        self.fresh("https://github.com/o/a", branch="develop")
+        self.assertEqual(self.init()["base_branch"], "develop")
+        self.fresh("https://github.com/o/a", branch="develop", name="兩條")
+        self.git("update-ref", "refs/remotes/origin/feature", "HEAD")
+        self.assertNotIn("base_branch", self.init())
+        self.assertIn("主線：看不出來", self.said)
+
     def test_what_git_does_not_know_is_asked_for(self):
         for url in ("", "https://gitlab.com/o/a.git", "https://notgithub.com/o/a.git"):
             with self.subTest(url):

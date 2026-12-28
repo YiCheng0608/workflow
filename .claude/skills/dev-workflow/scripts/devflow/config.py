@@ -276,7 +276,8 @@ def remote_facts(root: Path, git: str, remote: str | None = None) -> dict[str, s
     if m := re.search(r"(?:^|[@/.])github\.com(?::\d+)?[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$", ask("remote", "get-url", remote)):
         out["github_repo"] = m[1]
     head = ask("symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD").partition("/")[2]
-    known = [x for x in ("main", "master") if ask("rev-parse", "--verify", "--quiet", f"refs/remotes/{remote}/{x}")]
+    there = [x for x in ask("for-each-ref", "--format=%(refname:lstrip=3)", f"refs/remotes/{remote}").splitlines() if x != "HEAD"]
+    known = [x for x in there if x in ("main", "master")] or there
     if head or len(known) == 1:
         out["base_branch"] = head or known[0]
     return out
