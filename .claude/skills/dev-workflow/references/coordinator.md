@@ -9,7 +9,7 @@
 ## 每一輪
 
 1. 跑 `D snapshot commands` 印的 gh 命令，各存成檔，再 `D snapshot import …`。
-2. `D events poll`，再 `D patrol [--compactions <次數>] [--context <token>]`。
+2. `D events poll`，再 `D patrol`。壓縮次數與 context 它自己讀；印「讀不到」時才用 `--compactions <次數>`、`--context <token>` 手動給，見[換手條件的兩個數字](platforms.md#換手條件的兩個數字)。
 3. 依序處理：open PR 的 CI 與合併 → 未回覆的提問 → 治理單漏同步 → 名額空缺派工 → 卡住的背景工作。
 4. `D events list` 逐個處理；處理完才 `D events done <seq>`，游標才會前進；沒處理完就標記只會提醒，之後不再喚醒你。
 
@@ -52,7 +52,7 @@
 
 ## 換手
 
-條件：patrol 印 exit 10、自己發現回答對不上 Issue 與文件，或使用者要求。
+條件：`D patrol` 或 `D coordinator beat` 以 exit 10 結束（壓縮次數或 context 達門檻，自動讀取）、自己發現回答對不上 Issue 與文件，或使用者要求。
 
 1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
 2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。
