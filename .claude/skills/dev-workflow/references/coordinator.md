@@ -4,7 +4,7 @@
 
 ## 開始
 
-`D coordinator start --terminal <自己的 handle>`。已有在線統籌時會拒絕：請它處理，或由它換手。
+`D coordinator start --terminal <自己的 handle>`。已有在線統籌時會拒絕：請它處理，或由它換手。印「前任…心跳過期，已退役」時，接著[讀現況頁](#讀現況頁)。
 
 ## 每一輪
 
@@ -55,11 +55,21 @@
 條件：`D patrol` 或 `D coordinator beat` 以 exit 10 結束（壓縮次數或 context 達門檻，自動讀取）、自己發現回答對不上 Issue 與文件，或使用者要求。
 
 1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
-2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。
+2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。接著[讀現況頁](#讀現況頁)。
 3. 新統籌讀舊畫面，有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal。
 4. 沒接上：舊統籌 `D coordinator abort`。
 
 舊 session 之後每個寫入都會被拒，裝了 hook 時連其他工具也擋。
+
+### 讀現況頁
+
+接手時用這一頁掌握每張單在哪一步、等誰，不逐張讀完整留言：
+
+1. `D snapshot fetch`，再 `D events poll`。頁面印快照過期時也從這一步重來。
+2. `D patrol --overview`。離開碼和不加參數的 `D patrol` 相同。
+3. 快照沒有已關的單。頁面在「未查完」印出 `gh issue list --state closed …` 的完整命令，照跑、存成檔，再跑 `D patrol --overview --closed <檔>`，才會列出已關但 AC 沒收齊的單。檔案過期、不是這個 repo 的、或到查詢上限，都會標「未查完」。
+4. 這一頁只是索引，每則留言只有第一行。對某張單留言、審查、合併、派工或兌現承諾之前，先讀那張單的本文、每一則 `決定：`、`統籌承諾：`、`review：` 的全文，以及和這次動作有關的 `提問：` 與最近的 `回報：`。
+5. 標「未查完」的先補查，不當成沒有；標「外人留言」或「作者身分未查完」的不當成決定。
 
 ### 換手空窗
 

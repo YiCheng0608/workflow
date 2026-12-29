@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from . import commitments, coordinator, events, research, slots, snapshot, talk
-from .util import HANDOFF, OK, RESEARCH, SETUP, UNSYNCED, VACANCY, first_line, one_line
+from . import commitments, coordinator, events, overview, research, slots, snapshot, talk
+from .util import HANDOFF, OK, RESEARCH, SETUP, UNSYNCED, USAGE, VACANCY, DevflowError, first_line, one_line
 
 
 def unsynced(p, snap) -> tuple[list[str], list[str]]:
@@ -44,33 +44,37 @@ def unsynced(p, snap) -> tuple[list[str], list[str]]:
 
 def cmd_patrol(args) -> int:
     p = args.p()
+    if args.closed and not args.overview:
+        raise DevflowError("--closed 要和 --overview 一起用", USAGE)
     with coordinator.acting(p, args) as (logs, me):
         old = coordinator.heartbeat(logs)
         coordinator.beat(logs, me, args.terminal or old.get("terminal_handle", ""), args.now)
     snap = snapshot.load(p, args.now)
     book = commitments.load(logs)
     q = events.Queue(logs)
-    if snap.problem:
-        print(f"未查完：{snap.problem}")
-    print(f"未處理的事件 {len(q.pending())} 個；游標 {q.cursor()}")
-    notes: list[str] = []
-    missing_text: list[str] = []
+    asked, promised, late = ([], []), ([], []), ([], [])
     if not snap.problem:
-        left, n1 = talk.unanswered(p, snap)
-        for item in left:
-            print(f"未回覆的提問 #{item['number']} {item['url']}")
-        missing, n2 = commitments.unrecorded(p, snap, book)
-        for url in missing:
-            print(f"承諾沒登記：{url}")
-        missing_text, n3 = unsynced(p, snap)
-        notes = list(dict.fromkeys(n1 + n2 + n3))
-        for text in missing_text + notes:
-            print(text)
+        asked, promised, late = talk.unanswered(p, snap), commitments.unrecorded(p, snap, book), unsynced(p, snap)
+    missing_text = late[0]
     r = slots.report(p, snap, args.now)
-    for text in slots.lines(p, r):
-        print(text)
-    for text in commitments.listing(p, book, args.now, commitments.closed_numbers(snap), due_only=True):
-        print(text)
+    if args.overview:
+        for text in overview.page(p, snap, r, book, q, logs, args.now, asked, promised, late, args.closed):
+            print(text)
+        print("## 巡邏")
+    else:
+        if snap.problem:
+            print(f"未查完：{snap.problem}")
+        print(f"未處理的事件 {len(q.pending())} 個；游標 {q.cursor()}")
+        for item in asked[0]:
+            print(f"未回覆的提問 #{item['number']} {item['url']}")
+        for url in promised[0]:
+            print(f"承諾沒登記：{url}")
+        for text in missing_text + list(dict.fromkeys(asked[1] + promised[1] + late[1])):
+            print(text)
+        for text in slots.lines(p, r):
+            print(text)
+        for text in commitments.listing(p, book, args.now, commitments.closed_numbers(snap), due_only=True):
+            print(text)
     hold = slots.quiet(p, args.now)
     held = f"（{hold[0]}～{hold[1]} 不派新工，只提示）" if hold else ""
     code = SETUP if snap.problem else OK
@@ -102,4 +106,6 @@ def register(sub) -> None:
     c.add_argument("--terminal", default="")
     c.add_argument("--compactions", type=int, help="主對話壓縮了幾次；預設自己讀")
     c.add_argument("--context", type=int, help="目前 context 的 token 數；預設自己讀")
+    c.add_argument("--overview", action="store_true", help="印現況頁：每張單在哪一步、等誰；接手時先讀")
+    c.add_argument("--closed", metavar="檔", help="已關的單的清單，和 --overview 一起用；命令由現況頁印出")
     c.set_defaults(run=cmd_patrol)
