@@ -1,6 +1,6 @@
 # 來源對照
 
-來源是 stock-lab `master` 的 `dd808f12`（只讀，未修改；到 `e90bfafc` 為止，下列規則、腳本與 CI 都沒有再改）。「擋」欄：**命令**＝流程命令拒絕、**hook**＝代理工具呼叫前擋下、**CI**＝同一個命令在 CI 跑、**提醒**＝印「人工核對（不擋）」、只靠人遵守，`strict` 時才拒絕，逐項見[只靠人守的規則](#只靠人守的規則)。
+來源是 stock-lab `master` 的 `dd808f12`（只讀，未修改；到 `e90bfafc` 為止，下列規則、腳本與 CI 都沒有再改）；標 `d1d72102` 的列來自那個 commit。「擋」欄：**命令**＝流程命令拒絕、**hook**＝代理工具呼叫前擋下、**CI**＝同一個命令在 CI 跑、**提醒**＝印「人工核對（不擋）」、只靠人遵守，`strict` 時才拒絕，逐項見[只靠人守的規則](#只靠人守的規則)。
 
 ## stock-lab 規則
 
@@ -12,9 +12,13 @@
 | 並行 3 個、占不占名額、依賴 | `tools/ops/slots.py`、`docs/COORDINATOR.md` | `patrol`、`dispatch`；`slots.py` | 提醒 |
 | 共用檔案先協調 | `docs/WORKFLOW.md`「任務流程」3 | 白名單與實際改動比對；`dispatch.py` | 提醒 |
 | 唯一統籌、心跳、換手、退役 | `docs/COORDINATOR.md`、`tools/ops/take_over.sh`、`coordinator_lib.sh` | `coordinator …`；`coordinator.py` | 命令、hook |
+| 換手空窗 | `docs/ops/COORDINATOR_REFERENCE.md`「執行換手」（`d1d72102`） | [coordinator](../../.claude/skills/dev-workflow/references/coordinator.md)「換手空窗」 | 只寫在手冊；舊統籌的統籌寫入由命令擋 |
+| 接回統籌與工程師 session | 同上「resume 統籌」「工程師 terminal 與 resume」、`docs/ops/AGENT_PROVIDERS.md`（`d1d72102`） | 同上「接回 session」 | 只寫在手冊；退役的 session 由命令、hook 擋 |
+| 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
 | 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
 | 統籌承諾 | `tools/ops/commitments.py`、`commit.sh` | `commit …`；`commitments.py` | 命令 |
 | 留言前綴、提問連決定、先留言後短訊 | `docs/WORKFLOW.md`「留言類型」、`tools/ops/comment.sh` | `comment`、`notify`、`questions`；`talk.py` | 提醒；出站檢查與統籌標記由命令、hook 擋 |
+| 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
 | 回合結束要留言 | `tools/ops/turn_hook.cjs` | `hook`；`guard.py` | hook（提醒一次） |
 | PR 規則 a～g | `tools/ci/checks.py`（`pr_errors`） | `pr-check`；`review.py` | 命令、CI |
 | 大 PR 門檻、審查留言、獨立審查 | `docs/WORKFLOW.md`「Review 與合併」、`docs/templates/review-task.md` | `review-size`、`merge-check`；`review.py` | 命令 |
@@ -140,6 +144,8 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 寫入權限 | stock-lab 沒有查。這裡 `preflight` 與 `doctor` 試寫流程要用的位置；`dispatch` 與 `close --apply` 寫不進去就先拒絕，不會做到一半 |
 | 獨立審查的 session | stock-lab 的 `turn_hook.cjs` 只看 branch。這裡 `review-launch` 印的命令帶 `DEVFLOW_ROLE=reviewer`，不要求留言、不記成工程師；其他攔截照舊 |
 | 已結案的單 | 結案成功又沒有 worktree 時，舊 session 的狀態不再成為事件 |
+| 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
+| 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
 | 沒有 Orca | stock-lab 一定有。`dispatch.backend` 是 `git` 時改印在哪裡啟動、貼上什麼，畫面由貼的人看 |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
 

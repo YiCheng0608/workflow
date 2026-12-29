@@ -108,6 +108,31 @@ class Docs(unittest.TestCase):
         for profile in (SKILL / "assets" / "profiles").glob("*.json"):
             self.assertNotIn("strict", json.loads(profile.read_text(encoding="utf-8")))
 
+    def test_the_manuals_list_what_a_compaction_must_keep(self):
+        for name in ("coordinator.md", "engineer.md"):
+            text = (SKILL / "references" / name).read_text(encoding="utf-8")
+            items = [x for x in text.split("## 壓縮時保留\n")[1].split("\n## ")[0].splitlines() if x.startswith("- ")]
+            self.assertEqual(len(items), 6, name)
+            for item, words in zip(items, (("單號", "目前步驟"), ("使用者決定", "連結"), ("等待中",), ("未兌現的承諾",), ("session id", "terminal"), ("seq",))):
+                for w in words:
+                    self.assertIn(w, item, name)
+
+    def test_the_resume_commands_carry_the_launch_options(self):
+        """接回的命令要和 agents.* 的啟動參數一樣，只多了接回哪個 session。"""
+        data = json.loads((SKILL / "assets" / "workflow.default.json").read_text(encoding="utf-8"))
+        part = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8").split("## 接回 session\n")[1].split("\n## ")[0]
+        rows = [[c.strip() for c in r.strip("|").split("|")] for r in part.splitlines() if r.startswith("| ")]
+        settings = """'{"permissions":{"additionalDirectories":["<任務檔的目錄>"]}}'"""
+        for role, key in (("統籌", "coordinator_launch"), ("工程師", "launch")):
+            for at, (name, how) in enumerate((("claude", "--resume"), ("codex", "resume"))):
+                first, *rest = data["agents"][name][key]
+                want = " ".join([first, how, "<session id>", *rest]).replace("{settings}", settings).replace("{model}", "<model>").replace("{effort}", "<effort>")
+                self.assertIn([role, f"`{want}`"], [[r[0], r[at + 1]] for r in rows])
+        for key, value in data["dispatch"]["launch_env"].items():
+            if key != "$free":
+                self.assertIn(f"`{key}={value}`", part)
+        self.assertIn("已退役的統籌 session 不接回", part)
+
     def test_frontmatter(self):
         text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
         head = text.split("---\n")[1]
