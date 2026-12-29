@@ -163,7 +163,7 @@ class Fetch(Base):
     def test_a_timeout_ends_every_query_and_its_children(self):
         self.replies["pr list --repo o/app --state merged"] = {"sleep": 60, "child": True, "out": []}
         began = time.monotonic()
-        self.refused("超過 3 秒", "merged（gh pr list）", args=("--timeout", 3))
+        self.refused("超過 5 秒", "merged（gh pr list）", args=("--timeout", 5))
         self.assertLess(time.monotonic() - began, 30)
         self.assert_all_stopped()
 
@@ -270,6 +270,11 @@ class Manual(Flow):
         online = {r.split("|")[1].strip(): r.split("|")[2].strip() for r in part.splitlines() if r.startswith("| `D ")}
         self.assertEqual(online, {"`D snapshot fetch`": "會", "`D snapshot commands`": "不會", "`D snapshot import …`": "不會"})
         self.assertIn("沒有網路時", part)
+        coordinator = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8").split("## 每一輪\n")[1].split("\n## ")[0]
+        readme = (SKILL.parents[2] / "README.md").read_text(encoding="utf-8").split("## 哪個命令會連網\n")[1].split("\n## ")[0]
+        for text in (coordinator, readme):
+            for words in ("`D snapshot fetch`", "其他.*命令都離線", "沒有網路時", "#更新-github-快照"):
+                self.assertRegex(text, words)
 
     def test_no_other_module_runs_gh(self):
         for f in (SKILL / "scripts").rglob("*.py"):

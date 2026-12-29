@@ -8,7 +8,7 @@
 
 ## 每一輪
 
-1. 跑 `D snapshot commands` 印的 gh 命令，各存成檔，再 `D snapshot import …`。
+1. `D snapshot fetch`：會連網，抓完就匯入。沒有網路時改用[手動匯入](setup.md#更新-github-快照)。其他 `D` 命令都離線。
 2. `D events poll`，再 `D patrol`。壓縮次數與 context 它自己讀；印「讀不到」時才用 `--compactions <次數>`、`--context <token>` 手動給，見[換手條件的兩個數字](platforms.md#換手條件的兩個數字)。
 3. 依序處理：open PR 的 CI 與合併 → 未回覆的提問 → 治理單漏同步 → 名額空缺派工 → 卡住的背景工作。
 4. `D events list` 逐個處理；處理完才 `D events done <seq>`，游標才會前進；沒處理完就標記只會提醒，之後不再喚醒你。
@@ -16,7 +16,7 @@
 | patrol 的 exit | 做什麼 |
 | ---: | --- |
 | 0 | 沒有急事 |
-| 2 | 快照未查完，重新匯入 |
+| 2 | 快照未查完，重新抓取或匯入 |
 | 10 | 換手（下節） |
 | 11 | 派工，見 [delivery](delivery.md) |
 | 12 | 把列出的決定寫進治理單本文，或在那則留言另起一行 `本文：不同步（<原因>）` |
