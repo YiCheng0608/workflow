@@ -63,7 +63,7 @@
 
 1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
 2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。接著[讀現況頁](#讀現況頁)。
-3. 新統籌讀舊畫面（舊統籌在 Chat 時照它印的 `orca agent read` 讀對話），有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal。
+3. 新統籌讀舊畫面（舊統籌在 Chat 時照它印的 `orca agent read` 讀對話），有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal；Chat 分頁沒有關閉的命令，請使用者在 Orca 關。
 4. 沒接上：舊統籌 `D coordinator abort`。
 
 舊 session 之後每個寫入都會被拒，裝了 hook 時連其他工具也擋。

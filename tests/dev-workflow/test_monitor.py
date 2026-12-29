@@ -649,7 +649,7 @@ class ChatResult(ChatRounds):
 
     def test_taken(self):
         for wait, said in ((followed("done", outcome="success"), "回合已結束"), (followed("done", outcome="failure"), "沒有成功結束"),
-                           (followed("timed_out", stage="queued"), "排在目前的回合之後"), (refused("incompatible_runtime"), "查不到回合")):
+                           (refused("incompatible_runtime"), "查不了回合")):
             with self.subTest(said):
                 out, last = self.outcome(wait=wait)
                 self.assertIn(said, out)
@@ -667,8 +667,8 @@ class ChatResult(ChatRounds):
         self.assertEqual(self.sent(), 2)
 
     def test_unsure(self):
-        for send, wait in ((refused("operation_unknown", "may already have reached the chat", requestId=REQUEST, effectsApplied=False), None), (refused("runtime_timeout"), None),
-                           ({"ok": True, "result": {"status": "queued?"}}, None), (taken(OTHER), None), ("", None), (None, followed("unproven", reason="unattributed")), (None, followed("fenced"))):
+        for send, wait in ((refused("operation_unknown", "may already have reached the chat", requestId=REQUEST, effectsApplied=False), None), (refused("runtime_timeout"), None), (None, followed("timed_out", stage="queued")), (None, followed("timed_out", stage="submitted")),
+                           (None, followed("unproven", reason="unread")), (None, refused("runtime_unavailable")), (None, "壞了"), ({"ok": True, "result": {"status": "queued?"}}, None), (taken(OTHER), None), ("", None), (None, followed("unproven", reason="unattributed")), (None, followed("fenced"))):
             with self.subTest(send=send, wait=wait):
                 out, last = self.outcome(send, wait, code=3)
                 self.assertIn("不確定有沒有送到", out)
@@ -677,20 +677,53 @@ class ChatResult(ChatRounds):
         self.assertEqual(self.sent(), 1)
 
     def test_an_unsure_one_is_looked_up_before_sending_again(self):
-        lost = refused("runtime_timeout", "The message may have been accepted.", orchestrationRequestId=REQUEST)
+        lost = refused("runtime_unavailable", "The message may have been accepted.", orchestrationRequestId=REQUEST)
         self.outcome(lost, code=3)
         self.plan.update(send={"out": taken()}, wait={"out": followed("done", outcome="success")})
         self.assertIn("其實已收下", self.run_(AT_11))
         self.assertEqual((self.sent(), self.wakes()[-1]["ok"], self.wakes()[-1]["upto"]), (1, True, 2))
         self.assertIn("還沒通知 0", self.run_(AT_25))
         # 查不到就照重試設定再送一次；這之間新來的事件不受影響
-        self.outcome(lost, followed("unproven", reason="admission_unknown"), code=3)
-        self.plan.update(send={"out": taken()})
-        self.run_(AT_11, code=3)
-        self.assertEqual(self.sent(), 2)
+        for found in (followed("unproven", reason="admission_unknown"), followed("refused")):
+            self.outcome(lost, found, code=3)
+            self.plan.update(send={"out": taken()})
+            self.run_(AT_11, code=3)
+            self.assertEqual(self.sent(), 2)
+
+    def test_the_request_is_kept_when_the_round_ends_while_waiting_for_the_turn(self):
+        self.plan["wait"]["sleep"] = 60
+        proc = self.start_run()
+        self.wait_for(lambda: self.orca_calls("wait"))
+        proc.kill()
+        proc.wait(20)
+        subprocess.run(["kill", "-9", str(self.orca_calls("wait")[0]["pid"])])
+        self.assertEqual((self.wakes()[-1]["unsure"], self.wakes()[-1].get("request"), self.wakes()[-1].get("to")), (True, REQUEST, CHAT))
+        self.plan["wait"] = {"out": followed("done", outcome="success")}
+        self.assertIn("補記到 seq 2", self.run_(AT_11))
+        self.assertEqual(self.sent(), 1)
+
+    def test_nothing_is_sent_again_while_the_last_one_has_no_answer(self):
+        for waiting in (followed("unproven", reason="unread"), refused("runtime_unavailable"), followed("timed_out", stage="queued"), followed("timed_out", stage="submitted")):
+            with self.subTest(waiting):
+                self.outcome(wait=waiting, code=3)
+                for now in (AT_11, AT_25):
+                    self.assertIn("還沒有結論", self.run_(now, code=3))
+                self.assertEqual(self.sent(), 1)
+                self.assertEqual(self.orca_calls("wait")[-1]["argv"][-2], "5")
+                self.plan["wait"] = {"out": followed("done", outcome="success")}
+                self.assertIn("補記到 seq 2", self.run_(AT_25))
+                self.assertEqual(self.sent(), 1)
+
+    def test_a_later_failure_does_not_hide_the_unsettled_request(self):
+        self.outcome(refused("runtime_unavailable", orchestrationRequestId=REQUEST), code=3)
+        self.plan.update(show={"out": status("waiting", "waiting")}, wait={"out": followed("unproven", reason="unread")})
+        self.assertIn("喚醒失敗已記", self.run_(AT_11, code=3))
+        self.plan.update(show={"out": status()}, wait={"out": followed("done", outcome="success")})
+        self.assertIn("補記到 seq 2", self.run_(AT_25))
+        self.assertEqual(self.sent(), 1)
 
     def test_a_new_event_is_told_after_the_unsure_one_is_settled(self):
-        self.outcome(refused("runtime_timeout", orchestrationRequestId=REQUEST), code=3)
+        self.outcome(refused("runtime_unavailable", orchestrationRequestId=REQUEST), code=3)
         self.replies["issue list"]["out"][0]["comments"].append(self.comment(5, "提問：另一個？"))
         self.plan.update(send={"out": taken()})
         out = self.run_(AT_5)
@@ -732,19 +765,21 @@ class ChatCommands(ChatRounds):
                 self.cli(*args, "--screen-file", shown[name], code=1)
         self.assertEqual(out.count(f"orca agent send --id {CHAT}"), 5)
         self.assertIn("orca agent wait", out)
+        self.assertIn("主對話不在回合中", poll)
         self.cli("notify", "--url", url, "--terminal", "term_b", "--screen-file", shown["idle"], code=1)  # Chat 的狀態不能當成 terminal 的畫面
         self.cli("events", "woke", "--screen-file", shown["waiting"], code=1)
         self.cli("events", "woke", "--screen-file", shown["idle"])
         self.cli("coordinator", "handoff")
         out += self.cli("coordinator", "take-over", "coord-1", "--terminal", "term_b", "--session", "coord-2")
         self.assertIn(f"orca agent read --id {CHAT}", out)
+        self.assertIn("請使用者在 Orca 關掉這個 Chat 分頁", out)
         self.assertNotRegex(out, r"orca terminal (read|send)")
 
     def test_a_terminal_that_is_really_a_chat_says_how_to_register(self):
-        self.cli("coordinator", "beat", "--terminal", "structworker_a")
-        self.plan["read"] = {"out": refused("terminal_unsupported_for_agent_session"), "exit": 1}
-        self.assertIn("改用 orca_session_id:<id> 登記", self.run_(code=3))
-        self.assertEqual(self.sent(), 0)
+        for handle in ("structworker_a", "structured-agent-session-a"):
+            self.cli("coordinator", "beat", "--terminal", handle)
+            self.assertIn("改用 orca_session_id:<id> 登記", self.run_(code=3))
+        self.assertEqual(self.orca_calls(), [])
 
 
 class Manual(Rounds):
@@ -763,5 +798,5 @@ class Manual(Rounds):
         for words in ("定時連 GitHub", "launchctl bootout", "systemctl --user disable --now", "crontab -e", "launchctl print", "list-timers", "不會自己", "`{{NAME}}` 是", "`%%`", "loginctl enable-linger", "`&amp;`", "心跳過期時照送", "捲出畫面", "`result.send.accepted`"):
             self.assertIn(words, text)
         chat = text.split("### 統籌在 Orca Chat\n")[1].split("\n### ")[0]
-        for words in ("**設定**", "**驗證**", "**停用**", "- 限制：", "ORCA_AGENT_SESSION_ID", "下一輪再看", "orca agent wait"):
+        for words in ("**設定**", "**驗證**", "**停用**", "- 限制：", "ORCA_AGENT_SESSION_ID", "下一輪再看", "orca agent wait", "送出逾時沒有 `requestId`", "以失敗結束也算已送出"):
             self.assertIn(words, chat)

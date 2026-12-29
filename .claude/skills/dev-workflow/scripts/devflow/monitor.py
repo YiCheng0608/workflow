@@ -32,7 +32,9 @@ READ_SECONDS = 15
 SEND_SECONDS = 45  # send_command 自己最多等 30 秒看有沒有開始回合
 TURN_SECONDS, TURN_LIMIT = 10, 20  # Chat 收下之後等回合開始的秒數，與那個命令的時限；含在 SEND_SECONDS 裡
 RESERVE = READ_SECONDS + SEND_SECONDS + 15  # 抓快照之後要留給喚醒與記錄的時間
+LOOKUP_SECONDS, LOOKUP_LIMIT = 5, 10  # 再送之前查上一次的秒數，與那個命令的時限
 SENT, NOT_SENT, UNSURE = "sent", "not_sent", "unsure"
+WAITING, UNREAD = "waiting", "unread"  # 只有 turn 用：回合還沒開始、現在讀不到
 BLOCKED = "停在權限或信任確認框，只有使用者能選"
 REFUSED = {"permission": BLOCKED, "approval-unseen": "有還沒看過的核可要求", "no-agent": "terminal 裡沒有代理"}  # Orca 的 refusedReason
 UNOBSERVED = {"permission": "收下之後停在權限確認框", "incarnation_replaced": "terminal 裡的程序換過了"}  # prompt.observation
@@ -104,6 +106,8 @@ def _error(doc: dict) -> tuple[str, bool]:
 
 def look(p, terminal: str) -> str:
     """現在不能送字的原因；"" 是可以。"""
+    if terminal.startswith(("structworker_", "structured-agent-session-")):  # Orca 給 Chat 的 handle，沒有畫面
+        return "這是 Orca Chat 的 handle，terminal 的命令用不了；改用 orca_session_id:<id> 登記"
     try:
         talk.send_command(terminal, "")  # 只核對 handle 的寫法
         doc, why = call(p, talk.read_command(terminal), READ_SECONDS)
@@ -112,8 +116,7 @@ def look(p, terminal: str) -> str:
     if why:
         return f"讀不到畫面：{why}"
     if doc.get("ok") is False:
-        code = _error(doc)[0]
-        return f"讀不到畫面：terminal 不在或讀不了（{code}）" + ("；它是 Orca Chat，改用 orca_session_id:<id> 登記" if code == "terminal_unsupported_for_agent_session" else "")
+        return f"讀不到畫面：terminal 不在或讀不了（{_error(doc)[0]}）"
     try:
         if doc["result"]["terminal"]["status"] == "exited":
             return "terminal 已經結束"
@@ -160,7 +163,7 @@ def look_chat(p, chat: str) -> tuple[str, bool]:
 
 
 def send_chat(p, chat: str, text: str) -> tuple[str, str, str]:
-    """（結果, 說明, Orca 的 requestId）。Chat 收下、之後沒有退回才算送出。"""
+    """（結果, 說明, Orca 的 requestId）；SENT 是 Chat 收下了，有沒有開始回合由 turn 查。"""
     doc, why = call(p, talk.send_command(chat, text), SEND_SECONDS - TURN_LIMIT)
     if why:
         return UNSURE, why, ""
@@ -179,8 +182,7 @@ def send_chat(p, chat: str, text: str) -> tuple[str, str, str]:
         return UNSURE, "Orca 沒有說清楚 Chat 有沒有收下", request
     if not request:
         return SENT, "Chat 已收下，沒有給可以查回合的 requestId", ""
-    result, why = turn(p, request, TURN_SECONDS, TURN_LIMIT)
-    return result or SENT, why, request
+    return SENT, "", request
 
 
 def _request(value) -> str:
@@ -188,32 +190,50 @@ def _request(value) -> str:
 
 
 def turn(p, request: str, seconds: int, limit: float) -> tuple[str, str]:
-    """（收下訊息的那個回合證明了什麼, 說明）；查不到時結果是 ""。只查，不會再送一次。"""
+    """（收下訊息的那個回合到哪了, 說明）；"" 是這個版本的 Orca 查不了。只查，不會再送一次。"""
     doc, why = call(p, ["orca", "agent", "wait", "--request-id", request, "--timeout", str(seconds), "--json"], limit)
-    got = _part(doc or {}, "result")
-    status = got.get("status")
+    if why:
+        return UNREAD, f"現在查不到 Chat 的回合：{why}"
+    if doc.get("ok") is not True:
+        code = _error(doc)[0]
+        return ("", "Chat 已收下，這個版本的 Orca 查不了回合") if code in ("invalid_argument", "incompatible_runtime") else (UNREAD, f"現在查不到 Chat 的回合（{code}）")
+    got = _part(doc, "result")
+    status, stage = got.get("status"), got.get("stage")
     if status == "done":
         return SENT, "回合已結束" if got.get("outcome") == "success" else "Chat 已收下，但那個回合沒有成功結束"
     if status == "timed_out":
-        return SENT, {"turn_running": "回合已開始", "queued": "排在目前的回合之後"}.get(str(got.get("stage")), "Chat 已收下，回合還沒開始")
+        return (SENT, "回合已開始") if stage == "turn_running" else (WAITING, "短訊排在 Chat 目前的回合之後" if stage == "queued" else "Chat 收到短訊，回合還沒開始")
     if status == "refused":
         return NOT_SENT, "Chat 在開始回合之前退回"
-    if status in ("unproven", "fenced"):
-        return UNSURE, "Chat 收下之後，Orca 找不到處理它的回合"
-    return "", f"Chat 已收下，查不到回合（{why or _error(doc or {})[0]}）"
+    if status == "unproven" and got.get("reason") == "unread":
+        return UNREAD, "Orca 現在讀不到 Chat 的回合"
+    return UNSURE, "Orca 找不到處理短訊的回合"
 
 
-def settle(p, logs, r: events.Round, chat: str, now: float) -> events.Round:
-    """上一次送給這個 Chat 結果不明、有 requestId：先查那一次。其實收下了就補記，不重送同一批。"""
-    last = r.queue.wakes[-1] if r.queue.wakes else {}
-    if not (last.get("unsure") and last.get("request") and last.get("to") == chat):
-        return r
-    if turn(p, last["request"], 1, READ_SECONDS)[0] != SENT:
-        return r
+def open_request(q: events.Queue, chat: str) -> dict | None:
+    """送給這個 Chat、還沒有結論的最近一次；後來沒送成的紀錄不會蓋掉它。"""
+    closed = set()
+    for w in reversed(q.wakes):
+        if w["ok"]:
+            return None
+        if w.get("request") and w.get("to") == chat:
+            if w.get("unsure") and w["request"] not in closed:
+                return w
+            closed.add(w["request"])
+    return None
+
+
+def settle(p, logs, r: events.Round, chat: str, before: dict, now: float) -> tuple[events.Round, str]:
+    """先查上一次：收下了就補記；（新的判定, 這一輪不能再送的原因）。退回或沒有結論時照常再送。"""
+    found, why = turn(p, before["request"], LOOKUP_SECONDS, LOOKUP_LIMIT)
+    if found in (WAITING, UNREAD):
+        return r, why
+    if found != SENT:
+        return r, ""
     with SIGNALS, locked(logs, "events"):
-        append_lines(logs / events.EVENTS, [events.wake_row(now, True, last["upto"], "查到上一次已收下", request=last["request"], to=chat)])
-        print(f"上一次結果不明的短訊其實已收下，補記到 seq {last['upto']}")
-        return events.Round(p, events.Queue(logs), r.new, now)
+        append_lines(logs / events.EVENTS, [events.wake_row(now, True, before["upto"], "查到上一次已收下", request=before["request"], to=chat)])
+        print(f"上一次結果不明的短訊其實已收下，補記到 seq {before['upto']}")
+        return events.Round(p, events.Queue(logs), r.new, now), ""
 
 
 def moved(logs, terminal: str) -> str:
@@ -273,19 +293,26 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
         print(f"沒有 Orca，不會自動送，也沒有記成已喚醒。{talk.delivery(p, terminal, r.notice())}")
         print("貼上之後跑 events woke")
         return OK
-    if end - time.monotonic() < READ_SECONDS + SEND_SECONDS:
+    chat = talk.is_chat(terminal)
+    before = open_request(r.queue, terminal) if chat else None
+    if end - time.monotonic() < READ_SECONDS + SEND_SECONDS + (LOOKUP_LIMIT if before else 0):
         print("這一輪剩下的時間不夠讀畫面與送字，留給下一輪")
         return PARTIAL
-    chat, why = talk.is_chat(terminal), ""
-    if chat:
-        r = settle(p, logs, r, terminal, clock())
+    why = hold = ""
+    if before:
+        r, hold = settle(p, logs, r, terminal, before, clock())
         if not r.wake:
             print("沒有別的要通知，不用再送")
             return OK
+    if chat:
         # 正在回合中就不送：排進去的短訊收不回來，那個回合裡統籌可能處理完事件，也可能換手
         why, working = look_chat(p, terminal)
         if working and not why:
             print(f"統籌的 Chat 正在回合中，這一輪不送，下一輪再看：{r.notice()}")
+            return PARTIAL
+        if hold and not why:
+            print(f"上一次的短訊還沒有結論（{hold}），這一輪不送，下一輪再查")
+            ask_user(logs, chat)
             return PARTIAL
     now = clock()
     text, upto = begin(p, logs, r, now)
@@ -301,15 +328,18 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
     else:
         result, why = send(p, terminal, text)
     more = {"request": request, "to": terminal} if request else {}
+    if more and result != NOT_SENT:  # 等回合之前先寫下 requestId：這時被中斷，下次仍查得到
+        try:
+            with SIGNALS, locked(logs, "events"):
+                append_lines(logs / events.EVENTS, [events.wake_row(now, False, upto, why or "Chat 已收下，還沒查到回合", unsure=True, **more)])
+        except (OSError, DevflowError) as e:
+            print(f"requestId {request} 沒有記下來（{e}）")
+        if result == SENT:
+            result, why = turn(p, request, TURN_SECONDS, TURN_LIMIT)
+            result = {"": SENT, WAITING: UNSURE, UNREAD: UNSURE}.get(result, result)
     retry = p["monitor"]["wake_retry_minutes"]
     if result == UNSURE:
-        print(f"不確定有沒有送到：{why}。{retry} 分鐘內不重送同一批，之後還沒處理才再送一次")
-        if more:  # 開始喚醒時已經記了一列結果不明；這一列多了下次能查的 requestId
-            try:
-                with SIGNALS, locked(logs, "events"):
-                    append_lines(logs / events.EVENTS, [events.wake_row(now, False, upto, why, unsure=True, **more)])
-            except (OSError, DevflowError) as e:
-                print(f"requestId {request} 沒有記下來（{e}）")
+        print(f"不確定有沒有送到：{why}。{retry} 分鐘內不重送同一批，之後還沒處理" + ("就先查這一次，沒收下才再送" if more else "才再送一次"))
         ask_user(logs, chat)
         return PARTIAL
     said = f"已送出：{text}" + (f"（{why}）" if why else "") if result == SENT else f"沒有送字：{why}。要通知的內容：{text}"

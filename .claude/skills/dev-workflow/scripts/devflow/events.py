@@ -231,7 +231,7 @@ def cmd_poll(args) -> int:
     beat = coordinator.heartbeat(logs)
     print(r.counts())
     if r.wake and beat:
-        print("喚醒統籌：" + ("先看 Chat 的狀態，不是 blocked 或 waiting" if talk.is_chat(beat["terminal_handle"]) else "先讀畫面，沒有確認框") + "才送，送完跑 events woke")
+        print("喚醒統籌：" + ("先看 Chat 的狀態，主對話不在回合中（mainAgentState 是 done），也不是 blocked 或 waiting，" if talk.is_chat(beat["terminal_handle"]) else "先讀畫面，沒有確認框") + "才送，送完跑 events woke")
         if talk.on_orca(p):
             print(shlex.join(talk.read_command(beat["terminal_handle"])))
         print(talk.delivery(p, beat["terminal_handle"], r.notice()))

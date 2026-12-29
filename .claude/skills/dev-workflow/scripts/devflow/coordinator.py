@@ -363,7 +363,7 @@ def cmd_take_over(args) -> int:
     print(f"未處理的事件 {len(pending)} 個" + (f"（seq {pending[0]['seq']}～{pending[-1]['seq']}）" if pending else ""))
     handle = old.get("terminal_handle") or ""
     if talk.is_chat(handle):
-        print(f"舊 Chat {handle}：先讀對話，有使用者送出的交代就補到治理單；輸入框裡沒送出的字從這裡讀不到。都處理完再關")
+        print(f"舊 Chat {handle}：先讀對話，有使用者送出的交代就補到治理單；輸入框裡沒送出的字從這裡讀不到。都處理完再請使用者在 Orca 關掉這個 Chat 分頁")
         if talk.on_orca(p):
             print(shlex.join(["orca", "agent", "read", "--id", handle, "--limit", "20", "--json"]))
     elif handle:
