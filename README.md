@@ -141,6 +141,10 @@ worktree 共用主 checkout 的核可，但每個 worktree 都要有 Skill。`ho
 
 Codex 預設的沙箱寫不進 `.git` 與家目錄，也沒有網路，commit、派工與結案會失敗。跑 `D preflight` 會列出缺哪些位置，並印出最少的 `--add-dir`；要不要開放由你決定，開放 `.git` 等於讓代理能改 Git 設定。連 GitHub 的命令在你自己的終端機跑。做法見[手冊](.claude/skills/dev-workflow/references/setup.md#codex-的沙箱)。
 
+## 哪個命令會連網
+
+只有 `D snapshot fetch` 會：它用 `gh` 既有的登入跑唯讀查詢，更新本機的 GitHub 快照，不寫入 GitHub，也不讀或存權杖。其他命令都離線，合併、留言這類寫入只印出命令。沒有網路時（例如 Codex 的沙箱）改用手動匯入，做法見[手冊](.claude/skills/dev-workflow/references/setup.md#更新-github-快照)。
+
 ## 選用：PR 內容檢查
 
 在 CI 檢查 PR 本文、驗收結果與高風險 label，專案安裝才能用：

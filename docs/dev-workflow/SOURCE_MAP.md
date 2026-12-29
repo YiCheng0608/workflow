@@ -17,6 +17,7 @@
 | 接回統籌與工程師 session | 同上「resume 統籌」「工程師 terminal 與 resume」、`docs/ops/AGENT_PROVIDERS.md`（`d1d72102`） | 同上「接回 session」 | 只寫在手冊；退役的 session 由命令、hook 擋 |
 | 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
 | 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
+| 一次抓完 GitHub 狀態：每次呼叫有時限，沒讀到就寫「未查完」 | `tools/ops/monitor.sh`（`gh_call`、`MONITOR_CALL_TIMEOUT`）、`tools/ops/patrol.sh`（提問的 GraphQL 查詢）（`d1d72102`） | `snapshot fetch`，同時跑 `snapshot commands` 那份唯讀查詢；離線時 `snapshot import`；`snapshot.py` | 命令（任一查詢不成就 exit 2、不換快照；快照過期或未查完時後面的命令不判定） |
 | 統籌承諾 | `tools/ops/commitments.py`、`commit.sh` | `commit …`；`commitments.py` | 命令 |
 | 留言前綴、提問連決定、先留言後短訊 | `docs/WORKFLOW.md`「留言類型」、`tools/ops/comment.sh` | `comment`、`notify`、`questions`；`talk.py` | 提醒；出站檢查與統籌標記由命令、hook 擋 |
 | 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
@@ -54,6 +55,7 @@
 | 換手條件自動偵測 | 有三次。`stock-lab #534`：換手提示被濾掉，壓縮 6 次才換手（門檻 2 次），之後以離開碼表示；`stock-lab #811`：子代理的壓縮算進統籌，實際 1 次算成 2 次而提早換手；`stock-lab #958`：context 門檻 450,000 高於約 367,000 的自動壓縮點，從未觸發，改成 320,000 |
 | 找先例 | 有。`stock-lab #1865`：讀研究 DB 開檔失敗，查出從 `stock-lab #486` 起共 8 次，前幾次多半各自改掛載或連線方式繞過；這次改成共用入口加檢查 |
 | 選層理由 | 有。`stock-lab #1275`：結案時漏勾 AC 兩次（`stock-lab #1043`、`stock-lab #1147`），PR 逐層寫出架構、型別、lint／CI 為什麼做不到，選在結案命令擋下並配測試；`stock-lab #1865` 選架構層，也配了測試 |
+| 一次抓完 GitHub 狀態 | 有一件相關的。`stock-lab #1613`：monitor 每輪拖到 5～15 分鐘，當時的紀錄看不出卡在哪。之後量 3 小時沒有重現：一輪的時間主要花在 Orca 的清單呼叫，主機重負載時所有呼叫一起變慢；清單改和 `gh` 同時跑並另設時限，launchd 的 `ProcessType` 換成 `Interactive` 後，3 小時內相鄰兩輪最長 99 秒。沒有找到因為 `gh` 只讀到一部分而誤判的事故 |
 | 規則對照表 | 有更新的紀錄：上面兩張單都在 `docs/GUARDRAILS.md` 補了一列。沒有找到因為漏更新而出的事故 |
 
 ## 統籌追加的要求
@@ -158,7 +160,10 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 
 | 項目 | 差異 |
 | --- | --- |
-| GitHub | stock-lab 的腳本自己呼叫 `gh`；這裡印命令，由代理執行後匯入結果 |
+| 寫入 GitHub | stock-lab 的腳本自己呼叫 `gh` 留言、關單、改看板；這裡只印命令，由代理執行 |
+| 讀取 GitHub | stock-lab 的 monitor 常駐或由排程每分鐘跑一輪，`patrol.sh` 另查一次提問與名額。這裡只有手動跑 `snapshot fetch` 才連網，只讀，用 `gh` 既有的登入；其他命令讀匯入後的快照 |
+| 有查詢失敗時 | stock-lab 各項分開處理：失敗的記 `failed` 或「未查完」，讀到的照用。這裡全部成功才換掉快照，有一個不成就整份不換 |
+| 沒有網路時 | stock-lab 的 `patrol.sh --max-gh 0` 只印「未查完」，這兩支腳本都沒有匯入的選項。這裡保留 `snapshot commands` 與 `snapshot import` |
 | 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
 | 主線還沒有任何 workflow 檔 | stock-lab 沒有這種情形；這裡對主線 CI 改成提醒，讓第一個加入 CI 的 PR 能過 `merge-check`，PR 自己的檢查與審查照舊 |
 | `review.product_paths` 沒設 | stock-lab 一定有設；這裡把高風險以外的改動都當成產品，避免新專案漏設時程式被當成文件 |
