@@ -86,7 +86,10 @@ def cmd_patrol(args) -> int:
               + (f"；已查過，下次每日提醒：{valid}" if valid else ""))
         if code == OK and not hold:
             code = RESEARCH
-    reasons = coordinator.handoff_reasons(p, args.compactions, args.context)
+    compactions, context, seen = coordinator.measured(p, logs, me, args.compactions, args.context)
+    for text in seen:
+        print(text)
+    reasons = coordinator.handoff_reasons(p, compactions, context)
     if reasons:
         print("已達換手條件：" + "、".join(reasons))
         code = HANDOFF
@@ -97,6 +100,6 @@ def register(sub) -> None:
     c = sub.add_parser("patrol", help="統籌一輪工作的起點：該處理的事與名額")
     c.add_argument("--session")
     c.add_argument("--terminal", default="")
-    c.add_argument("--compactions", type=int, help="這個 session 壓縮了幾次")
-    c.add_argument("--context", type=int, help="目前 context 的 token 數")
+    c.add_argument("--compactions", type=int, help="主對話壓縮了幾次；預設自己讀")
+    c.add_argument("--context", type=int, help="目前 context 的 token 數；預設自己讀")
     c.set_defaults(run=cmd_patrol)

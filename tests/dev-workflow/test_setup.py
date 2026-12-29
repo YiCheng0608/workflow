@@ -380,6 +380,8 @@ class WriteHooks(Sandbox):
         self.assertEqual(new["hooks"]["PreToolUse"][0], theirs["hooks"]["PreToolUse"][0])
         self.assertEqual(new["hooks"]["Stop"][0]["hooks"], [{"type": "command", "command": "bell"}])
         self.assertNotIn("/old/", json.dumps(new))
+        ours, = new["hooks"]["PostCompact"]
+        self.assertEqual(ours["hooks"], new["hooks"]["PreToolUse"][1]["hooks"])
         kept, = (self.home / ".local" / "state" / "dev-workflow" / "backups").rglob("settings.json")
         self.assertEqual(json.loads(kept.read_text(encoding="utf-8")), theirs)
         new["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": "later"}]})
@@ -387,6 +389,24 @@ class WriteHooks(Sandbox):
         file.write_text(text, encoding="utf-8")
         self.assertIn("沒有改動", self.write_hook())
         self.assertEqual(file.read_text(encoding="utf-8"), text)
+
+    def test_an_older_hook_gains_the_compaction_event_and_keeps_theirs(self):
+        self.cli("install", "--target", "claude-project")
+        self.write_hook()
+        file = self.root / ".claude" / "settings.json"
+        old = json.loads(file.read_text(encoding="utf-8"))
+        ours = old["hooks"].pop("PostCompact")
+        theirs = {"matcher": "auto", "hooks": [{"type": "command", "command": "their-log"}]}
+        old["hooks"]["PostCompact"] = [theirs]
+        file.write_text(json.dumps(old), encoding="utf-8")
+        self.assertIn("備份在", self.write_hook())
+        new = json.loads(file.read_text(encoding="utf-8"))
+        self.assertEqual(new["hooks"].pop("PostCompact"), [theirs, *ours])
+        old["hooks"].pop("PostCompact")
+        self.assertEqual(new, old)
+        self.cli("install", "--target", "codex-project")
+        self.write_hook("codex")  # Codex 從 rollout 讀，hooks.json 不變就不用重新核可
+        self.assertNotIn("PostCompact", json.loads((self.root / ".codex" / "hooks.json").read_text(encoding="utf-8"))["hooks"])
 
     def test_what_cannot_be_read_is_not_touched(self):
         self.cli("install", "--target", "claude-project")

@@ -1,15 +1,18 @@
 """單一協調者：心跳、換手、退役。統籌才能做的寫入都經過 acting()，換手後舊 session 一律被拒。
 
 logs/ 裡的檔：coordinator-heartbeat.json（現任）、handoff-<session>.json（換手標記）、
-retired-coordinators.jsonl（已換手的 session，只增不改）、busy-<session>.json（進行中的關鍵動作）。"""
+retired-coordinators.jsonl（已換手的 session，只增不改）、busy-<session>.json（進行中的關鍵動作）、
+compactions/<session>.jsonl（hook 記的壓縮，子代理的那幾列有 agent_id）。"""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
 from contextlib import contextmanager
 
+from . import paths
 from .util import (HANDOFF, OK, REFUSED, SETUP, USAGE, DevflowError, append_lines, by_hand, epoch, iso, locked,
                    read_json, read_lines, remind, write_json)
 
@@ -133,6 +136,106 @@ def retire(logs, old: dict, session: str, terminal: str, now: float) -> None:
                                    "retired_at": iso(now)}])
 
 
+# --- 換手條件：壓縮次數與 context
+
+def compaction_log(logs, session: str):
+    return logs / "compactions" / f"{session}.jsonl"
+
+
+def hook_compactions(logs, session: str) -> int | None:
+    """hook 記的主對話壓縮次數；沒有紀錄是 None，分不出是沒壓縮過還是沒裝 hook。
+    子代理壓縮時 session_id 與紀錄路徑都是父 session 的，只能用 agent_id 分。"""
+    path = compaction_log(logs, session)
+    if not path.is_file():
+        return None
+    rows, bad = read_lines(path)
+    if bad or any(not isinstance(r.get("agent_id"), str) for r in rows):
+        raise DevflowError(f"hook 的壓縮紀錄有讀不懂的列：{path}")
+    return sum(not r["agent_id"] for r in rows)
+
+
+def transcript(env, session: str):
+    """代理自己存的對話紀錄；同一個 id 有好幾份時用最後改過的。"""
+    claude = {paths.install_targets(None, env)["claude-user"].parent, paths.home(env) / ".claude"}
+    found = [f for root in claude for f in (root / "projects").glob(f"*/{session}.jsonl")]
+    found += (paths.codex_home(env) / "sessions").glob(f"*/*/*/rollout-*-{session}.jsonl")
+    if not found:
+        raise DevflowError("找不到這個 session 的對話紀錄")
+    return max(found, key=lambda f: f.stat().st_mtime)
+
+
+def _tokens(row: dict) -> int | None:
+    """這一列是主對話的一次模型呼叫時，它送進去的 token 數；不是就 None。"""
+    if row.get("type") == "event_msg":  # Codex；input_tokens 已含快取，壓縮後會先寫一列 0
+        usage = row["payload"]["info"]["last_token_usage"] if row["payload"].get("type") == "token_count" and row["payload"].get("info") else {}
+        return usage.get("input_tokens") or None
+    if row.get("type") != "assistant" or row.get("isSidechain") or row["message"].get("model") == "<synthetic>":
+        return None
+    usage = row["message"]["usage"]
+    return usage["input_tokens"] + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
+
+
+def read_transcript(path) -> tuple[int, int | None]:
+    """(主對話壓縮次數, 最後一次呼叫的 context；壓縮後還沒有呼叫是 None)。
+    一次模型呼叫都認不出來就當成格式不認得：這時沒看到壓縮不代表 0 次。"""
+    count, context, known = 0, None, False
+    with open(path, "rb") as f:
+        for raw in f:
+            marks = b"compact_boundary" in raw or b'"compacted"' in raw
+            if not marks and b'"assistant"' not in raw and b'"token_count"' not in raw:
+                continue
+            try:
+                row = json.loads(raw)
+            except (ValueError, RecursionError):
+                if marks and raw.endswith(b"\n"):  # 沒有換行的是正在寫的最後一列
+                    raise DevflowError("對話紀錄裡有壓縮的那一列讀不懂") from None
+                continue
+            if not isinstance(row, dict):
+                continue
+            if row.get("type") == "compacted" or row.get("subtype") == "compact_boundary" and row.get("type") == "system" and not row.get("isSidechain"):
+                count, context = count + 1, None
+                continue
+            try:
+                tokens = _tokens(row)
+            except (KeyError, TypeError, AttributeError):
+                continue
+            if type(tokens) is int:
+                context, known = tokens, True
+    if not known and not count:
+        raise DevflowError("對話紀錄的格式不認得，沒有一列看得出 token 數")
+    return count, context
+
+
+def measured(p, logs, session: str, compactions: int | None, context: int | None) -> tuple[int | None, int | None, list[str]]:
+    """(壓縮次數, context, 要印的說明)。手動給的優先；讀不到是 None 並說明原因，不當成 0，也不中斷。
+    對話紀錄與 hook 都只算主對話，也都只會少算（紀錄換了寫法、hook 中途才裝），所以次數取大的。"""
+    if compactions is not None and context is not None:
+        return compactions, context, []
+
+    def attempt(read):
+        try:
+            return read(), ""
+        except DevflowError as e:
+            return None, str(e)
+        except OSError as e:
+            return None, f"讀檔失敗（{e.strerror or type(e).__name__}）"
+
+    found, lost = attempt(lambda: read_transcript(transcript(p.env, session)))
+    notes = []
+    if compactions is None:
+        hooked, broken = attempt(lambda: hook_compactions(logs, session))
+        why = "；".join(x for x in (lost, broken) if x)
+        compactions = max((n for n in (found and found[0], hooked) if n is not None), default=None)
+        if compactions is None:
+            notes.append(f"壓縮次數讀不到：{why}{'' if broken else '；hook 也沒有這個 session 的紀錄'}。用 --compactions 給")
+        else:
+            notes.append(f"壓縮 {compactions} 次" + (f"（另一個來源讀不到：{why}）" if why else ""))
+    if context is None:
+        context = found[1] if found else None
+        notes.append(f"context {context}" if context is not None else f"context 讀不到：{lost or '最後一次壓縮之後沒有看得懂的呼叫'}。用 --context 給")
+    return compactions, context, notes
+
+
 def handoff_reasons(p, compactions: int | None, context: int | None) -> list[str]:
     limit = p["coordinator"]
     out = []
@@ -170,7 +273,10 @@ def cmd_beat(args) -> int:
     with acting(p, args) as (logs, me):
         old = heartbeat(logs)
         beat(logs, me, args.terminal or old.get("terminal_handle", ""), args.now)
-    reasons = handoff_reasons(p, args.compactions, args.context)
+    compactions, context, notes = measured(p, logs, me, args.compactions, args.context)
+    for text in notes:
+        print(text)
+    reasons = handoff_reasons(p, compactions, context)
     print("已達換手條件：" + "、".join(reasons) if reasons else "心跳已更新")
     return HANDOFF if reasons else OK
 
@@ -298,8 +404,8 @@ def register(sub) -> None:
 
     add("start", cmd_start, "沒有統籌時開始", True)
     b = add("beat", cmd_beat, "更新心跳並判斷換手條件", False)
-    b.add_argument("--compactions", type=int)
-    b.add_argument("--context", type=int)
+    b.add_argument("--compactions", type=int, help="主對話壓縮了幾次；預設自己讀")
+    b.add_argument("--context", type=int, help="目前 context 的 token 數；預設自己讀")
     add("handoff", cmd_handoff, "寫換手標記，停止自己的寫入")
     t = add("take-over", cmd_take_over, "接手，前任退役", True)
     t.add_argument("old", help="前任的 session id")
