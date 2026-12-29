@@ -169,9 +169,10 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 | 停在 `AskUserQuestion` | exit 3，「等核可或等回答」，沒有送 |
 | 已寫換手標記；對象不存在；登記成 terminal 代理的識別碼；登記成 `structured-agent-session-…` | 都是 exit 3、沒有送，各自印原因 |
 | 把上一次的結果改成不明，保留真的 `requestId` | 10 分鐘內不重送；之後以 `orca agent wait` 查到已收下，補記、不重送 |
+| Chat 收下後、等回合時強制結束 `events run`（SIGKILL） | `requestId` 已寫下；10 分鐘內不重送，之後查到已收下，補記到同一個 seq，對話仍只有一則 |
 | 統籌在 terminal | 送出一則、再跑一輪沒有重送 |
 
-只用假的 `orca` 測：等工具核可、送出逾時、回覆看不懂、開始回合前退回、找不到處理的回合、讀狀態時換手、分頁關了、舊版 Orca、Orca 沒開。沒有測：統籌是 Codex 的 Chat、配對主機、Linux 與 Windows 上的 Orca Chat、Orca 重開之後。
+只用假的 `orca` 測：等工具核可、送出逾時、回覆看不懂、收下但回合還沒開始、現在讀不到回合、開始回合前退回、找不到處理的回合、讀狀態時換手、分頁關了、舊版 Orca、Orca 沒開。沒有測：統籌是 Codex 的 Chat、配對主機、Linux 與 Windows 上的 Orca Chat、Orca 重開之後。
 
 合併之後的階段沒有對真實 PR 做，改在隔離的暫存專案跑：真實 git、bare 遠端，CI 結論由在該 commit 執行檢查得出，GitHub 的回應用本機 JSON 代替，`simulate.py` 可以重跑。涵蓋：外人冒充審查、第一個加入 CI 的 PR、審查與證據過期、合併、主線變紅、修復、update-branch、存證、結案清理、防再犯、發布、部署命令、讀回、回退、換手。
 
