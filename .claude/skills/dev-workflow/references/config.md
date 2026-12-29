@@ -50,7 +50,7 @@
 | `trusted_logins` | 留言能替專案說話的 GitHub 帳號。空的時看 GitHub 的身分：repo 擁有者、組織成員、協作者都算；組織成員多、不是人人能合併時要列名 |
 | `stale_memory_field` | PR 是否必填「會過期的記憶」 |
 | `allow_base_merge_after_review` | 審查後只有 GitHub update-branch 併入目標分支時沿用原審查；預設 `true`。`false`：HEAD 一變就要在新 HEAD 複核；和 `strict` 各自獨立 |
-| `lessons.table` | 規則對照表的檔；設了之後 `lesson prove` 提醒同一個改動要更新它 |
+| `lessons.table` | 規則對照表的檔；設了之後 `lesson prove` 提醒同一個改動要更新它。還沒有表時複製[範本](../assets/templates/guardrails.md) |
 
 ## 發布、授權、環境
 

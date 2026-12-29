@@ -161,13 +161,22 @@ class Docs(unittest.TestCase):
     def test_the_source_map_keeps_rules_and_events_apart(self):
         text = (ROOT / "docs" / "dev-workflow" / "SOURCE_MAP.md").read_text(encoding="utf-8")
         rules = text.split("## stock-lab 規則\n")[1].split("\n## ")[0]
-        for words in ("AC 不自行降低", "階段收尾用真實資料驗證", "「待整合」", "文件原則"):
+        for words in ("AC 不自行降低", "階段收尾用真實資料驗證", "「待整合」", "文件原則", "找先例：", "選層理由：", "規則對照表："):
             self.assertIn("d1d72102", next(x for x in rules.splitlines() if x.startswith("| ") and words in x))
         events = {r.split("|")[1].strip(): r.split("|")[2] for r in text.split("## 交付規則的實際事件\n")[1].split("\n## ")[0].splitlines() if r.startswith("| ")}
         self.assertIn("#1473", events["AC 不自行降低"])
         self.assertIn("沒有照「約 3 個 PR」的頻率", events["階段收尾驗證"])
         for rule in ("開 PR 後設「待整合」", "文件原則"):
             self.assertIn("沒有找到事故", events[rule])
+        for rule, event in (("找先例", "`stock-lab #1865`"), ("選層理由", "`stock-lab #1275`"), ("規則對照表", "沒有找到因為漏更新而出的事故")):
+            self.assertIn(event, events[rule])
+        changed = next(x for x in text.split("## 和 stock-lab 不同的地方\n")[1].splitlines() if x.startswith("| 規則對照表 |"))
+        for words in ("沒有範本", "這裡新增範本", "`lesson prove`"):
+            self.assertIn(words, changed)
+
+    def test_the_rule_table_setting_points_to_the_template(self):
+        row = next(x for x in (SKILL / "references" / "config.md").read_text(encoding="utf-8").splitlines() if x.startswith("| `lessons.table` |"))
+        self.assertIn("(../assets/templates/guardrails.md)", row)
 
     def test_an_unsent_draft_is_not_the_users_decision(self):
         text = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8")
