@@ -95,7 +95,32 @@ class Overview(Flow):
                 self.cli("merge-check", 9, code=0 if ok else 1)
                 self.assertEqual("等：統籌合併｜" in work, ok, work)
                 self.assertEqual("等：統籌處理 merge-check 會擋的 " in work, not ok, work)
+                self.assertNotIn("gh api", work)
+                self.assertEqual("沒跟上 master（完整命令跑 merge-check）" in work, name == "BEHIND", work)
                 self.assertEqual("，留言未查完）" in work, name == "留言沒讀完")
+
+    def test_a_pr_with_missing_fields_does_not_break_the_page(self):
+        good = self.comment(9, f"review：可合併，必修 0 項（head `{self.head}`）", mark=True, where="pull")
+        self.commit("README.md", "y\n")
+        self.git("push", "-q", "origin", "master")
+        self.env.update(GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "origin/master", cwd=self.tree())
+        head = self.git("rev-parse", "HEAD", cwd=self.tree())
+
+        def check(field, value, want, code=0):
+            pr = self.pr(9, "task/5-fix", head, GOOD, [good])
+            pr.pop(field) if value is None else pr.update({field: None})
+            self.ready(self.issue(5), prs=[pr])
+            with self.subTest(field, value=value, code=code):
+                self.cli("patrol", code=code)
+                out = self.page(code=code)
+                self.assertIn(want, self.part(out, "進行中的單"))
+                self.assertIn("## 還沒開始的單", out)
+        lost = "判定不了（快照的 PR #9 缺欄位，重新匯入）"
+        check("baseRefName", None, lost)
+        self.git("worktree", "remove", str(self.tree()))
+        check("headRefOid", None, f"等：未查完｜{lost}", 11)
+        check("headRefOid", "null", f"等：未查完｜{lost}", 11)
 
     def test_another_open_pr_of_the_ticket_is_pointed_out(self):
         self.ready(self.issue(5), prs=[self.pr(9, "task/5-fix", self.head)])

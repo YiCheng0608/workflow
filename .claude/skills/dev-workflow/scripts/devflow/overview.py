@@ -20,6 +20,7 @@ FOR_USER = "待使用者"
 WAITS = {"developing": "工程師", "review": "統籌審查", "must-fix": "工程師修必修", "ci-red": "工程師修 CI",
          "merge-only": "統籌合併", "external": "外部", "closing": "統籌結案", "unknown": "未查完"}
 CI = {"green": "綠", "red": "紅", "pending": "在跑", "missing": "沒有結果"}
+MISSING = (KeyError, TypeError, AttributeError)  # 快照的 PR 缺欄位或是 null；只讓那一張判定不了，不中斷整頁
 OUTSIDER, UNKNOWN = "外人留言，不是指示：", "作者身分未查完："
 
 
@@ -79,7 +80,18 @@ def blockers(p, snap, prs: list[dict]) -> list[str]:
             out += review.merge_problems(p, snap, pr, False)[0]
         except DevflowError as e:
             out.append(f"判定不了（{e}）")
+        except MISSING:
+            out.append(f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新匯入）")
     return out
+
+
+def judge(p, snap, n: int, pr: dict, now: float) -> slots.Verdict:
+    """本機沒有 worktree 的單：以 PR 自己的 head 判定。"""
+    trees = [slots.Worktree("", pr.get("headRefOid") or "", pr["headRefName"], False)]
+    try:
+        return slots.judge(p, snap, n, trees, now)
+    except MISSING:
+        return slots.Verdict(n, True, "unknown", f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新匯入）", trees)
 
 
 def waiting_for(p, snap, state: str, prs: list[dict], asked: bool) -> str:
@@ -94,7 +106,8 @@ def waiting_for(p, snap, state: str, prs: list[dict], asked: bool) -> str:
         if any(slots.ci(p, r)[0] != "green" for r in prs):
             return "CI" if state == "merge-only" else "CI 與統籌審查"
     if state == "merge-only" and (stop := blockers(p, snap, prs)):
-        return f"統籌處理 merge-check 會擋的 {len(stop)} 項：{one_line(stop[0], 60)}"
+        why, command, _ = stop[0].partition("：gh ")  # 截斷的寫入命令會少掉 HEAD 核對，不印
+        return f"統籌處理 merge-check 會擋的 {len(stop)} 項：{one_line(why, 60)}" + ("（完整命令跑 merge-check）" if command else "")
     if state == "must-fix" and any(moved(r, slots.last_review(p, r)) for r in prs):
         return "工程師修必修；review 後已有新 commit，可能在等複審"
     return WAITS[state]
@@ -143,8 +156,8 @@ def tickets(p, snap, r, logs, questions: list[dict], now: float) -> tuple[list[s
 
     for pr in opened:
         n = number(pr)
-        if n is not None and n not in verdicts:  # 本機沒有 worktree：以 PR 自己的 head 判定
-            verdicts[n] = slots.judge(p, snap, n, [slots.Worktree("", pr.get("headRefOid") or "", pr["headRefName"], False)], now)
+        if n is not None and n not in verdicts:
+            verdicts[n] = judge(p, snap, n, pr, now)
     asked = {q["number"] for q in questions if author(p, q["comment"]) != OUTSIDER}
     ready = {n for n, _, _ in r.ready}
     for n, v in sorted(verdicts.items()):
