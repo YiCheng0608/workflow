@@ -13,6 +13,7 @@ from .util import OK, REFUSED, SETUP, USAGE, DevflowError, by_hand, epoch, first
 KINDS = ("question", "decision", "report", "review", "promise", "first_time")
 LINK = re.compile(r"#issuecomment-(\d+)")
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
+CHAT = re.compile(r"orca_session_id:[A-Za-z0-9][A-Za-z0-9_-]*")  # Orca Chat 的識別碼；其他寫法都當 terminal handle
 
 
 def _pattern(prefix: str) -> re.Pattern:
@@ -86,6 +87,31 @@ def unanswered(p, snap) -> tuple[list[dict], list[str]]:
     return left, notes
 
 
+def is_chat(handle) -> bool:
+    return bool(CHAT.fullmatch(handle or ""))
+
+
+def chat_state(doc, handle: str = "") -> tuple[str, bool]:
+    """（Chat 不能送的原因, 是不是正在回合中）。doc 是 orca agent show --json 的輸出；欄位不認得就不能送。"""
+    got = doc.get("result") if isinstance(doc, dict) else None
+    kind, places = (got.get("kind"), got.get("places")) if isinstance(got, dict) else (None, None)
+    if kind == "terminal":
+        return "這個識別碼是 terminal 裡的代理，不是 Chat；改登記它的 terminal handle", False
+    if kind != "chat" or not isinstance(places, list) or not all(isinstance(x, dict) for x in places):
+        return "讀不到 Chat 的狀態：orca 的輸出格式不認得", False
+    if handle and f"orca_session_id:{got.get('orcaSessionId')}".lower() != handle.lower():
+        return "讀到的是另一個 Chat 的狀態", False
+    if not places:
+        return "Orca 沒有這個 Chat 的狀態（分頁關了，或還沒有過回合）", False
+    # state 把背景工作也算進去；mainAgentState 才是主對話有沒有在回合中，舊版沒有這個欄位
+    states = [(x.get("state"), x.get("mainAgentState", x.get("state"))) for x in places]
+    if any(s in ("blocked", "waiting") for pair in states for s in pair):
+        return "Chat 停在等核可或等回答，只有使用者能處理", False
+    if any(s not in ("working", "done") for pair in states for s in pair):
+        return "Chat 的狀態不認得", False
+    return "", any(main == "working" for _, main in states)
+
+
 def screen_problem(p, doc) -> str:
     """terminal 畫面能不能送字；"" 才能送。doc 是 orca terminal read --screen --json 的輸出。"""
     t = ((doc or {}).get("result") or {}).get("terminal") or {}
@@ -111,6 +137,12 @@ def screen_problem(p, doc) -> str:
     return ""
 
 
+def read_problem(p, doc) -> str:
+    """只有讀到的檔、不知道是哪一種時用：Chat 的狀態或 terminal 的畫面。"""
+    chat = isinstance(doc, dict) and isinstance(doc.get("result"), dict) and "places" in doc["result"]
+    return chat_state(doc)[0] if chat else screen_problem(p, doc)
+
+
 def read_screen(path: str) -> dict:
     try:
         return json.loads(read_text(Path(path), "畫面"))
@@ -118,7 +150,16 @@ def read_screen(path: str) -> dict:
         raise DevflowError(f"畫面檔不是 JSON：{path}", SETUP) from None
 
 
+def read_command(terminal: str) -> list[str]:
+    """送字之前看的東西：terminal 是畫面，Chat 是狀態。"""
+    if is_chat(terminal):
+        return ["orca", "agent", "show", "--id", terminal, "--json"]
+    return ["orca", "terminal", "read", "--terminal", terminal, "--screen", "--json"]
+
+
 def send_command(terminal: str, text: str) -> list[str]:
+    if is_chat(terminal):
+        return ["orca", "agent", "send", "--id", terminal, "--text", text, "--json"]
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", terminal or ""):
         raise DevflowError(f"terminal handle 不對：{terminal}", USAGE)
     return ["orca", "terminal", "send", "--terminal", terminal, "--text", text, "--enter", "--wait-submit", "30", "--json"]
@@ -129,19 +170,23 @@ def on_orca(p) -> bool:
 
 
 def delivery(p, terminal: str, text: str) -> str:
-    """把一行字送進 terminal 的做法：orca 是命令，其他由人貼上。"""
+    """把一行字送進 terminal 或 Chat 的做法：orca 是命令，其他由人貼上。"""
     if on_orca(p):
         return shlex.join(send_command(terminal, text))
+    if is_chat(terminal):
+        return f"在 Chat {terminal} 確認沒有等核可或等回答，再貼上：{text}"
     return f"在 terminal {terminal or '（沒有登記）'} 看過畫面、沒有確認框，再貼上：{text}"
 
 
-def check_screen(p, path: str | None) -> str:
-    """送字前的畫面檢查；"" 才能送。orca 一定要給畫面檔，其他 backend 由貼的人看。"""
+def check_screen(p, path: str | None, terminal: str) -> str:
+    """送字前的檢查；"" 才能送。orca 一定要給畫面檔，其他 backend 由貼的人看。
+    Chat 正在回合中時照送：短訊排在那個回合之後，不打斷。"""
     if not path:
         if on_orca(p):
-            raise DevflowError("要 --screen-file：orca terminal read --screen --json 的輸出", USAGE)
+            raise DevflowError(f"要 --screen-file：{shlex.join(read_command(terminal)) if is_chat(terminal) else 'orca terminal read --screen --json'} 的輸出", USAGE)
         return ""
-    return screen_problem(p, read_screen(path))
+    doc = read_screen(path)
+    return chat_state(doc, terminal)[0] if is_chat(terminal) else screen_problem(p, doc)
 
 
 def folder_number(p, args) -> int:
@@ -198,7 +243,7 @@ def cmd_notify(args) -> int:
     p = args.p()
     with coordinator.acting(p, args):
         comment_url(p, args.url)
-        if problem := check_screen(p, args.screen_file):
+        if problem := check_screen(p, args.screen_file, args.terminal):
             raise DevflowError(f"不送：{problem}", REFUSED)
         print(delivery(p, args.terminal, p.text("comment_notice").format(url=args.url)))
     return OK
@@ -227,10 +272,10 @@ def register(sub) -> None:
     c.add_argument("--no-question", action="store_true", help="這則決定不是回覆提問")
     c.add_argument("--session")
     c.set_defaults(run=cmd_comment)
-    c = sub.add_parser("notify", help="留言後通知 terminal：只傳連結")
+    c = sub.add_parser("notify", help="留言後通知 terminal 或 Chat：只傳連結")
     c.add_argument("--url", required=True)
-    c.add_argument("--terminal", required=True)
-    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出；backend 是 orca 時必填")
+    c.add_argument("--terminal", required=True, help="terminal handle，或 Chat 的 orca_session_id:<id>")
+    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出，Chat 是 orca agent show --json；backend 是 orca 時必填")
     c.add_argument("--session")
     c.set_defaults(run=cmd_notify)
     sub.add_parser("questions", help="列出還沒有決定連到的提問").set_defaults(run=cmd_questions)

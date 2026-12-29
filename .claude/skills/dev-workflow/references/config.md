@@ -35,7 +35,7 @@
 | `coordinator.*` | 心跳、換手門檻 |
 | `monitor.batch_minutes`、`wake_retry_minutes`、`stale_minutes` | 不急的事件最久等幾分鐘才喚醒；沒送成或結果不明時隔幾分鐘再送（急件沒送成時每一輪都再看一次畫面）；事件放幾分鐘沒有統籌處理就請使用者開統籌 |
 | `monitor.engineer_waiting_minutes`、`prompt_blocked_minutes` | 工程師回合結束沒留言、停在確認框，各過幾分鐘成為事件 |
-| `monitor.round_seconds` | `D events run` 一輪的總時限，預設 180、至少 90；其中 75 秒留給讀畫面、送字與記錄，其餘給抓快照（最多 120） |
+| `monitor.round_seconds` | `D events run` 一輪的總時限，預設 180、至少 90；其中 75 秒留給讀畫面或 Chat 狀態、送字與記錄，其餘給抓快照（最多 120） |
 
 ## 審查
 

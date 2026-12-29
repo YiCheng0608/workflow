@@ -147,7 +147,7 @@ Codex 預設的沙箱寫不進 `.git` 與家目錄，也沒有網路，commit、
 
 ## 選用：你不在時叫醒統籌
 
-`D events run` 跑完一輪就結束：抓快照、記下新的提問、CI 結果與到期的承諾，有事就在統籌的 terminal 送一行固定短訊（要有 Orca；沒有時只印要通知的內容）。
+`D events run` 跑完一輪就結束：抓快照、記下新的提問、CI 結果與到期的承諾，有事就在統籌的 terminal 或 Orca Chat 送一行固定短訊（要有 Orca；沒有時只印要通知的內容）。
 
 工具不會自己啟動，也不會替你安裝排程。要定時跑，由你照[手冊](.claude/skills/dev-workflow/references/platforms.md#定時跑一輪)的 macOS 或 Linux 範例自己設；設了之後會定時連 GitHub，手冊也寫了怎麼確認與停用。
 

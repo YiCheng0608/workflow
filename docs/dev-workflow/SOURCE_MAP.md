@@ -19,7 +19,7 @@
 | 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
 | 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
 | 一次抓完 GitHub 狀態：每次呼叫有時限，沒讀到就寫「未查完」 | `tools/ops/monitor.sh`（`gh_call`、`MONITOR_CALL_TIMEOUT`）、`tools/ops/patrol.sh`（提問的 GraphQL 查詢）（`d1d72102`） | `snapshot fetch`，同時跑 `snapshot commands` 那份唯讀查詢；離線時 `snapshot import`；`snapshot.py` | 命令（任一查詢不成就 exit 2、不換快照；快照過期或未查完時後面的命令不判定） |
-| 自動跑一輪並叫醒統籌：同時只有一個、每個呼叫有時限、確認框不送、只送固定短訊、急件每輪重試 | `tools/ops/monitor.sh`、`tools/ops/orca_wake.sh`、`docs/ops/MONITOR.md`（`d1d72102`） | `events run`；`monitor.py`，判定與 `events poll` 共用 `events.py`，畫面檢查共用 `talk.py`（`screen_problem`）；[定時跑一輪](../../.claude/skills/dev-workflow/references/platforms.md#定時跑一輪) | 命令（不能送就不送並記失敗）；要不要定時跑只寫在手冊，由使用者自己設 |
+| 自動跑一輪並叫醒統籌：同時只有一個、每個呼叫有時限、確認框不送、只送固定短訊、急件每輪重試 | `tools/ops/monitor.sh`、`tools/ops/orca_wake.sh`、`docs/ops/MONITOR.md`（`d1d72102`） | `events run`；`monitor.py`，判定與 `events poll` 共用 `events.py`，畫面與 Chat 狀態的檢查共用 `talk.py`（`screen_problem`、`chat_state`）；[定時跑一輪](../../.claude/skills/dev-workflow/references/platforms.md#定時跑一輪) | 命令（不能送就不送並記失敗）；要不要定時跑只寫在手冊，由使用者自己設 |
 | 統籌承諾 | `tools/ops/commitments.py`、`commit.sh` | `commit …`；`commitments.py` | 命令 |
 | 留言前綴、提問連決定、先留言後短訊 | `docs/WORKFLOW.md`「留言類型」、`tools/ops/comment.sh` | `comment`、`notify`、`questions`；`talk.py` | 提醒；出站檢查與統籌標記由命令、hook 擋 |
 | 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
@@ -171,6 +171,7 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 讀取 GitHub | stock-lab 的 monitor 常駐或由排程每分鐘跑一輪，`patrol.sh` 另查一次提問與名額。這裡只有 `events run` 與手動跑 `snapshot fetch` 才連網，只讀，用 `gh` 既有的登入；其他命令讀匯入後的快照 |
 | 自動跑一輪 | stock-lab 的 monitor 常駐，由 `monitor_runner.sh` 安裝成 launchd agent，另有容器備援與看門狗。這裡一次只跑一輪，不常駐，也不安裝或啟用排程；手冊只給範例，使用者自己設 |
 | 喚醒前的檢查 | stock-lab 先等 `tui-idle`，等不到就不送。這裡和手動送字一樣讀畫面：有確認框、讀不到、terminal 不在或輸入框有草稿就不送；統籌正在做事時照送，由代理的輸入佇列排隊 |
+| 統籌在 Orca Chat | stock-lab 的喚醒只支援 terminal，這是這裡自己加的。看 `orca agent show` 的狀態，用 `orca agent send` 送，`orca agent wait` 查收下的回合；正在回合中就留到下一輪，不排隊；結果不明時先查上一次的 `requestId` 再決定要不要重送。欄位的意思以安裝的 Orca 1.4.323 實測與程式核對 |
 | 送出後結果不明 | stock-lab 記成失敗，急件下一輪就重送。這裡只有 Orca 明確收下才算送出、明說沒寫進去才算沒送；其他先記「結果不明」，`monitor.wake_retry_minutes` 內不重送同一批，過了還沒處理才再送一次 |
 | 一直叫不醒時 | stock-lab 在治理單留言。這裡不寫 GitHub，印在那一輪的輸出與排程日誌 |
 | 一輪的鎖與時限 | stock-lab 用目錄鎖，看 pid 與心跳接手，自己的 Python 呼叫沒有時限。這裡用作業系統的檔案鎖，程序結束就放開；整輪另有總時限（Windows 沒有） |

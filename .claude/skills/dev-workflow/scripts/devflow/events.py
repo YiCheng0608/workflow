@@ -231,17 +231,13 @@ def cmd_poll(args) -> int:
     beat = coordinator.heartbeat(logs)
     print(r.counts())
     if r.wake and beat:
-        print("喚醒統籌：先讀畫面，沒有確認框才送，送完跑 events woke")
+        print("喚醒統籌：" + ("先看 Chat 的狀態，不是 blocked 或 waiting" if talk.is_chat(beat["terminal_handle"]) else "先讀畫面，沒有確認框") + "才送，送完跑 events woke")
         if talk.on_orca(p):
-            print(shlex.join(read_command(beat["terminal_handle"])))
+            print(shlex.join(talk.read_command(beat["terminal_handle"])))
         print(talk.delivery(p, beat["terminal_handle"], r.notice()))
     if text := r.unattended(beat):
         print(text)
     return OK
-
-
-def read_command(terminal: str) -> list[str]:
-    return ["orca", "terminal", "read", "--terminal", terminal, "--screen", "--json"]
 
 
 def wake_row(now: float, ok: bool, upto: int, detail: str = "", **more) -> dict:
@@ -253,7 +249,7 @@ def cmd_woke(args) -> int:
     logs = p.claim()
     with locked(logs, "events"):
         q = Queue(logs)
-        if args.screen_file and (why := talk.screen_problem(p, talk.read_screen(args.screen_file))):
+        if args.screen_file and (why := talk.read_problem(p, talk.read_screen(args.screen_file))):
             args.failed = why
         append_lines(logs / EVENTS, [wake_row(args.now, not args.failed, q.seq, args.failed)])
     print(f"喚醒失敗已記：{args.failed}" if args.failed else f"已通知到 seq {q.seq}")
@@ -326,7 +322,7 @@ def register(sub) -> None:
     s.add_parser("run", help="連網：跑完一輪。抓快照、記事件，需要時讀畫面並叫醒統籌").set_defaults(run=monitor.cmd_run)
     w = s.add_parser("woke", help="記下喚醒結果")
     w.add_argument("--failed", default="", help="失敗原因")
-    w.add_argument("--screen-file", help="送出前讀到的畫面；有確認框就記成失敗")
+    w.add_argument("--screen-file", help="送出前讀到的畫面或 Chat 狀態；不能送就記成失敗")
     w.set_defaults(run=cmd_woke)
     x = s.add_parser("list", help="列出未處理的事件")
     x.add_argument("--session")

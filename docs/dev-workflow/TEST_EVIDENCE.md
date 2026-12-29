@@ -41,6 +41,7 @@
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 寫不進去的 `.git`、資料目錄：`preflight` 與 `doctor` 指出位置，`dispatch` 先拒絕、什麼都不建，訊息不是 traceback；Codex 最少的 `--add-dir` 不含家目錄；審查 session 不當成工程師但照樣攔截；已結案的單沒有 session 事件；`git` backend 不印 orca 命令、`orca` 照舊 | `test_access` |
 | 定時跑一輪：抓快照、記事件、讀畫面、送短訊、不重送；信任框、草稿、逾時、Orca 拒收、送出前剛換手都不算送出；結果不明先不重送；統籌忙碌或心跳過期時照送；同時兩輪、整輪時限、讀不到 GitHub；沒有 Orca 時只印內容；排程範例的語法 | `test_monitor` |
+| 統籌在 Orca Chat：確認狀態後送一次、查回合、不重送；回合中留到下一輪；等核可、等回答、狀態不認得、對象不存在、舊版 Orca 都不送；收下、退回、不明分開記，不明的先查再決定重送；印出的命令配合識別碼 | `test_monitor` 的 `Chat`、`ChatNotSending`、`ChatResult`、`ChatCommands` |
 | 發布、回退、授權、研究、hook | `test_operations` |
 | 手冊的命令、連結、設定鍵、模板都能用 | `test_docs` |
 
