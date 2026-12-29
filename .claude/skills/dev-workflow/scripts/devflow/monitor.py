@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -31,6 +32,9 @@ READ_SECONDS = 15
 SEND_SECONDS = 45  # send_command 自己最多等 30 秒看有沒有開始回合
 RESERVE = READ_SECONDS + SEND_SECONDS + 15  # 抓快照之後要留給喚醒與記錄的時間
 SENT, NOT_SENT, UNSURE = "sent", "not_sent", "unsure"
+BLOCKED = "停在權限或信任確認框，只有使用者能選"
+REFUSED = {"permission": BLOCKED, "approval-unseen": "有還沒看過的核可要求", "no-agent": "terminal 裡沒有代理"}  # Orca 的 refusedReason
+UNOBSERVED = {"permission": "收下之後停在權限確認框", "incarnation_replaced": "terminal 裡的程序換過了"}  # prompt.observation
 
 
 @contextmanager
@@ -82,11 +86,19 @@ def call(p, argv: list[str], seconds: float) -> tuple[dict | None, str]:
     return (doc, "") if isinstance(doc, dict) else (None, f"orca 沒有印出 JSON（exit {code}）")
 
 
-def _error(doc: dict) -> tuple[str, object]:
-    """（錯誤代碼, 有沒有動到 terminal）；不印 Orca 的其他內容。"""
-    error = doc.get("error") if isinstance(doc.get("error"), dict) else {}
-    data = error.get("data") if isinstance(error.get("data"), dict) else {}
-    return str(error.get("code") or "沒有代碼")[:60], data.get("effectsApplied")
+def _part(doc: dict, key: str) -> dict:
+    return doc[key] if isinstance(doc.get(key), dict) else {}
+
+
+def _error(doc: dict) -> tuple[str, bool]:
+    """（錯誤代碼, Orca 有沒有明說沒送出任何輸入）；不印 Orca 的其他內容。"""
+    error = _part(doc, "error")
+    data = _part(error, "data")
+    code = str(error.get("code") or "沒有代碼")
+    nothing = data.get("effectsApplied") is False or data.get("requestSent") is False or code == "agent_prompt_blocked" \
+        or "no input was sent" in str(error.get("message") or "").lower()
+    # 同一個代碼也用在「收下了但沒有回條」，那時 deliveryOutcome 是 unknown
+    return code if re.fullmatch(r"[\w.-]{1,60}", code) else "代碼不認得", nothing and data.get("deliveryOutcome") != "unknown"
 
 
 def look(p, terminal: str) -> str:
@@ -112,16 +124,34 @@ def look(p, terminal: str) -> str:
 
 
 def send(p, terminal: str, text: str) -> tuple[str, str]:
-    """（結果, 說明）。Orca 明說沒有送進去的才算沒送；其他失敗都可能已經送到。"""
+    """（結果, 說明）。明確收下才算送出，明說沒有送進去才算沒送；其他都可能已經送到。"""
     doc, why = call(p, talk.send_command(terminal, text), SEND_SECONDS)
     if why:
         return UNSURE, why
-    if doc.get("ok") is True:
-        return SENT, ""
-    code, applied = _error(doc)
-    if applied is False or applied is None and code == "agent_prompt_blocked":
-        return NOT_SENT, "停在權限或信任確認框，只有使用者能選" if code == "agent_prompt_blocked" else f"Orca 沒有送出（{code}）"
-    return UNSURE, f"Orca 回報失敗（{code}）"
+    if doc.get("ok") is not True:
+        code, nothing = _error(doc)
+        if nothing:
+            return NOT_SENT, BLOCKED if code == "agent_prompt_blocked" else f"Orca 沒有送出（{code}）"
+        return UNSURE, f"Orca 回報失敗（{code}）"
+    got = _part(_part(doc, "result"), "send")
+    settled = _part(got, "writeSettlement").get("outcome", "沒有寫") if got.get("writeSettlement") is not None else None
+    if got.get("accepted") is True and settled in (None, "accepted"):
+        why = UNOBSERVED.get(str(_part(got, "prompt").get("observation")))
+        return (UNSURE, f"Orca 沒有觀察到送達（{why}）") if why else (SENT, "")
+    if got.get("accepted") is False and got.get("bytesWritten") == 0 and settled in (None, "refused"):
+        return NOT_SENT, f"Orca 拒收：{REFUSED.get(str(got.get('refusedReason')), '沒有說明原因')}"
+    return UNSURE, "Orca 沒有說清楚有沒有寫進去"
+
+
+def moved(logs, terminal: str) -> str:
+    """讀畫面的時候統籌換手或換了 terminal；"" 是沒有。"""
+    try:
+        beat = coordinator.heartbeat(logs)
+    except DevflowError as e:
+        return str(e)
+    if not beat or beat.get("terminal_handle") != terminal:
+        return "統籌剛換了 terminal"
+    return "統籌剛開始換手" if coordinator.marker(logs, beat["session_id"]).exists() else ""
 
 
 def begin(p, logs, r: events.Round, now: float) -> tuple[str, int]:
@@ -130,21 +160,31 @@ def begin(p, logs, r: events.Round, now: float) -> tuple[str, int]:
         again = events.Round(p, events.Queue(logs), r.new, now)
         if not again.wake:
             return "", 0
+        text = again.notice()  # 組不出來就在寫下紀錄之前停
         append_lines(logs / events.EVENTS, [events.wake_row(now, False, again.queue.seq, "開始喚醒，還沒有結果", unsure=True)])
-        return again.notice(), again.queue.seq
+        return text, again.queue.seq
 
 
 def failing(logs) -> str:
-    """連續幾次沒送成、從什麼時候起；只有一次時是 ""。一次喚醒的「結果不明」與結果是同一個 at，只算一次。"""
+    """現在還沒通知的那批連續幾次沒送成、從什麼時候起；只有一次時是 ""。
+    一次喚醒的「結果不明」與結果是同一個 at，只算一次。"""
     with locked(logs, "events"):
-        rows = events.Queue(logs).wakes
+        q = events.Queue(logs)
+    first = min((e["seq"] for e in q.pending() if e["seq"] > q.notified()), default=None)
+    if first is None:
+        return ""
     tail = []
-    for row in reversed(rows):
-        if row["ok"]:
+    for row in reversed(q.wakes):
+        if row["ok"] or row["upto"] < first:  # 更早的是已經處理完的事件
             break
         tail.append(row["at"])
     count = len(set(tail))
-    return f"從 {tail[-1]} 起連續 {count} 次沒有送成" if count > 1 else ""
+    return f"從 {tail[-1]} 起連續 {count} 次沒有送成或結果不明" if count > 1 else ""
+
+
+def ask_user(logs) -> None:
+    if text := failing(logs):
+        print(f"待使用者：{text}，請到統籌的 terminal 看一下")
 
 
 def wake(p, logs, r: events.Round, clock, end: float) -> int:
@@ -168,12 +208,13 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
     if not text:
         print("事件剛剛處理完了，不用喚醒")
         return OK
-    # 讀到可以送的畫面之後馬上送，中間不做別的事
-    why = look(p, terminal)
+    # 讀到可以送的畫面之後馬上送，中間只看本機的心跳與換手標記
+    why = look(p, terminal) or moved(logs, terminal)
     result, why = (NOT_SENT, why) if why else send(p, terminal, text)
     retry = p["monitor"]["wake_retry_minutes"]
     if result == UNSURE:
         print(f"不確定有沒有送到：{why}。{retry} 分鐘內不重送同一批，之後還沒處理才再送一次")
+        ask_user(logs)
         return PARTIAL
     said = f"已送出：{text}" if result == SENT else f"沒有送字：{why}。要通知的內容：{text}"
     try:
@@ -185,8 +226,7 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
     print(f"{said}\n" + (f"已通知到 seq {upto}" if result == SENT else "喚醒失敗已記"))
     if result == SENT:
         return OK
-    if text := failing(logs):
-        print(f"待使用者：{text}，請到統籌的 terminal 看一下")
+    ask_user(logs)
     return PARTIAL
 
 

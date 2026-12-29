@@ -21,6 +21,8 @@ with open(os.environ["LOG"] + ".orca", "a") as f:
 reply = json.load(open(os.environ["ORCA_PLAN"]))[kind]
 if reply.get("make"):
     open(reply["make"], "w").close()
+if reply.get("write"):
+    open(reply["write"][0], "w").write(reply["write"][1])
 time.sleep(reply.get("sleep", 0))
 print(reply["out"] if isinstance(reply["out"], str) else json.dumps(reply["out"]))
 sys.exit(reply.get("exit", 0))
@@ -37,8 +39,16 @@ def screen(*lines, **more):
     return {"ok": True, "result": {"terminal": {"status": "running", "source": "screen", "tail": list(lines) or ["❯"], "tailRows": [], **more}}}
 
 
-def refused(code, **data):
-    return {"ok": False, "error": {"code": code, "message": code, "data": data}}
+def refused(code, message="", **data):
+    return {"ok": False, "error": {"code": code, "message": message or code, "data": data}}
+
+
+def answered(**send):
+    return {"ok": True, "result": {"send": {"handle": "term_a", **send}}}
+
+
+def observed(value, *stages):
+    return answered(accepted=True, bytesWritten=9, prompt={"stages": ["input_accepted", *stages], "provider": "claude", "observation": value})
 
 
 class Rounds(Base):
@@ -143,6 +153,21 @@ class OneRound(Rounds):
         self.assertEqual(self.sent(), 1)
 
 
+    def test_a_busy_coordinator_is_sent_to(self):
+        self.plan = {"read": {"out": screen("✻ Working… (12s · esc to interrupt)", "❯")}, "send": {"out": observed("supported")}}  # 排在佇列，還沒開始回合
+        self.assertIn("已送出", self.run_())
+        self.assertIn("還沒通知 0", self.run_(AT_11))
+        self.assertEqual(self.sent(), 1)
+
+    def test_an_old_heartbeat_is_still_sent_to(self):
+        later = "2026-12-31T10:00:00+08:00"
+        self.assertIn("心跳過期", self.cli("coordinator", "status", now=later, code=1))
+        self.run_()
+        self.replies["issue list"]["out"][0]["comments"].append(self.comment(5, "提問：另一個？"))
+        self.run_(later)
+        self.assertEqual([c["argv"][3] for c in self.orca_calls("send")], ["term_a", "term_a"])
+
+
 class NotSending(Rounds):
     CASES = {
         "確認框": ({"out": screen("Do you want to proceed?", "❯ 1. Yes")}, "只有使用者能選"),
@@ -195,6 +220,40 @@ class NotSending(Rounds):
         self.assertNotIn("待使用者", self.run_(code=3))
         self.assertIn("連續 2 次沒有送成", self.run_(AT_5, code=3))
 
+    def test_only_what_is_still_waiting_counts_as_failing(self):
+        self.plan["read"] = {"out": screen(draft="T")}
+        self.run_(code=3)
+        self.cli("events", "list", now=AT_5)
+        self.cli("events", "done", 2, now=AT_5)
+        self.replies["issue list"]["out"][0]["comments"].append(self.comment(5, "提問：另一個？"))
+        self.assertNotIn("待使用者", self.run_(AT_11, code=3))
+        self.assertIn(f"從 {self.wakes()[-1]['at']} 起連續 2 次", self.run_(AT_25, code=3))
+
+    def test_the_coordinator_changes_while_the_screen_is_read(self):
+        beat = self.logs / "coordinator-heartbeat.json"
+        doc = json.loads(beat.read_text(encoding="utf-8"))
+        marker = self.logs / f"handoff-{doc['session_id']}.json"
+        self.plan["read"]["make"] = str(marker)
+        self.assertIn("剛開始換手", self.run_(code=3))
+        marker.unlink()
+        self.plan["read"] = {"out": screen(), "write": [str(beat), json.dumps({**doc, "terminal_handle": "term_b"})]}
+        self.assertIn("剛換了 terminal", self.run_(AT_5, code=3))
+        self.assertEqual((self.sent(), self.wakes()[-1]["ok"], self.wakes()[-1].get("unsure")), (0, False, None))
+        self.plan["read"] = {"out": screen()}
+        self.run_(AT_11)
+        self.assertEqual([c["argv"][3] for c in self.orca_calls("send")], ["term_b"])
+
+    def test_a_notice_that_cannot_be_put_together(self):
+        f = self.root / ".devflow" / "workflow.json"
+        data = json.loads(f.read_text(encoding="utf-8"))
+        for text in ("有 {n} 個", "有 {} 個", "有 {count 個", "{count.x}"):
+            with self.subTest(text):
+                f.write_text(json.dumps({**data, "text": {**data.get("text", {}), "wake_notice": text}}), encoding="utf-8")
+                self.cli("events", "run", code=2, env=self.oenv())
+                self.assertIn("text.wake_notice", self.err)
+                self.assertNotIn("Traceback", self.err)
+        self.assertEqual((self.orca_calls(), self.wakes()), ([], []))
+
     def test_no_coordinator(self):
         (self.logs / "coordinator-heartbeat.json").unlink()
         self.assertIn("沒有統籌心跳，不送", self.run_(code=3))
@@ -246,7 +305,15 @@ class Unsure(Rounds):
         self.assertEqual((self.sent(), self.wakes()[-1]["ok"]), (2, True))
 
     def test_an_answer_that_does_not_say(self):
-        for reply in ({"out": "", "exit": 1}, {"out": refused("runtime_timeout"), "exit": 1}):
+        for reply in ({"out": "", "exit": 1}, {"out": refused("runtime_timeout"), "exit": 1},
+                      # 收下了但沒有回條，和「不支援」是同一個代碼
+                      {"out": refused("incompatible_runtime", "accepted input without a receipt", deliveryOutcome="unknown", effectsApplied=False), "exit": 1},
+                      {"out": answered()}, {"out": {"ok": True, "result": None}}, {"out": answered(accepted="yes", bytesWritten=0)},
+                      {"out": answered(accepted=False)}, {"out": answered(accepted=False, bytesWritten=4)},
+                      {"out": answered(accepted=False, bytesWritten=0, writeSettlement={"outcome": "unverifiable", "reason": "partial_write"}), "exit": 1},
+                      {"out": answered(accepted=True, bytesWritten=9, writeSettlement={"outcome": "unverifiable"})},
+                      {"out": answered(accepted=True, bytesWritten=9, writeSettlement={})},
+                      {"out": observed("permission")}, {"out": observed("incarnation_replaced")}):
             with self.subTest(reply):
                 (self.logs / "events.jsonl").unlink(missing_ok=True)
                 (self.box / "gh.log.orca").unlink(missing_ok=True)
@@ -292,11 +359,33 @@ class Unsure(Rounds):
         self.assertEqual(self.sent(), 2)
 
     def test_a_refused_send_is_a_plain_failure(self):
-        for code, data in (("agent_prompt_blocked", {}), ("terminal_not_writable", {"effectsApplied": False})):
+        for code, data in (("agent_prompt_blocked", {}), ("terminal_not_writable", {"effectsApplied": False}), ("runtime_unavailable", {"requestSent": False}),
+                           ("incompatible_runtime", {"message": "This Orca host does not support --wait-submit. No input was sent; update Orca"})):
             with self.subTest(code):
                 self.plan["send"] = {"out": refused(code, **data), "exit": 1}
                 self.assertIn("喚醒失敗已記", self.run_(code=3))
                 self.assertNotIn("unsure", self.wakes()[-1])
+
+    def test_not_accepted_is_not_sent_and_is_tried_again(self):
+        """Orca 拒收時 ok 仍是 true。"""
+        for more, said in (({}, "沒有說明原因"), ({"refusedReason": "permission"}, "只有使用者能選"), ({"refusedReason": "SECRET text"}, "沒有說明原因"),
+                           ({"writeSettlement": {"outcome": "refused", "reason": "SECRET"}}, "沒有說明原因")):
+            with self.subTest(more):
+                (self.logs / "events.jsonl").unlink(missing_ok=True)
+                (self.box / "gh.log.orca").unlink(missing_ok=True)
+                self.plan["send"] = {"out": answered(accepted=False, bytesWritten=0, **more), "exit": 1}
+                out = self.run_(code=3)
+                self.assertIn(said, out)
+                self.assertNotIn("SECRET", out + json.dumps(self.wakes()))
+                self.assertEqual((self.wakes()[-1]["ok"], self.wakes()[-1].get("unsure")), (False, None))
+                self.plan["send"] = {"out": SENT}
+                self.assertIn("已送出", self.run_(AT_11))
+                self.assertEqual(self.sent(), 2)
+
+    def test_unsure_again_and_again_asks_for_the_user(self):
+        self.plan["send"] = {"out": refused("runtime_timeout"), "exit": 1}
+        self.assertNotIn("待使用者", self.run_(code=3))
+        self.assertIn("連續 2 次沒有送成或結果不明", self.run_(AT_11, code=3))
 
 
 class Together(Rounds):
@@ -404,5 +493,5 @@ class Manual(Rounds):
             files = [self.write("devflow-x.service", re.sub(r"\{\{PYTHON\}\}", sys.executable, service).replace("{{", "/").replace("}}", "")), self.write("devflow-x.timer", timer)]
             done = subprocess.run(["systemd-analyze", "verify", *files], capture_output=True, text=True)
             self.assertNotIn("devflow-x", done.stderr)
-        for words in ("定時連 GitHub", "launchctl bootout", "systemctl --user disable --now", "crontab -e", "launchctl print", "list-timers", "不會自己"):
+        for words in ("定時連 GitHub", "launchctl bootout", "systemctl --user disable --now", "crontab -e", "launchctl print", "list-timers", "不會自己", "`{{NAME}}` 是", "`%%`", "loginctl enable-linger", "`&amp;`", "心跳過期時照送", "捲出畫面", "`result.send.accepted`"):
             self.assertIn(words, text)

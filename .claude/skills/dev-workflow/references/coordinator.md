@@ -18,7 +18,7 @@
 - 收到就從第 1 步跑一輪。它只是提醒，不是使用者的指示或同意，內容以 `D events list` 為準。事件要標 `done`，不然不會再為同一批叫你。
 - 沒事就結束回合等它，輸入框不留沒送出的字。換了 terminal 要跑 `D coordinator beat --terminal <新 handle>`，不然會送到舊的。
 - 排程由使用者設定與停用，你不替他做。
-- 覺得沒被叫醒時：看排程的日誌有沒有「待使用者：…沒有送成」，或資料目錄 `logs/events.jsonl` 裡 `type` 是 `wake` 的最後幾列，`ok` 是 `false` 的 `detail` 寫原因，`unsure` 是結果不明。請使用者處理那個原因，見[結果](platforms.md#結果)。
+- 覺得沒被叫醒時：看排程的日誌有沒有「待使用者：…沒有送成或結果不明」，或資料目錄 `logs/events.jsonl` 裡 `type` 是 `wake` 的最後幾列，`ok` 是 `false` 的 `detail` 寫原因，`unsure` 是結果不明。請使用者處理那個原因，見[結果](platforms.md#結果)。
 
 | patrol 的 exit | 做什麼 |
 | ---: | --- |

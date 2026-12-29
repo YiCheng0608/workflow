@@ -4,7 +4,7 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 387 項 |
+| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 394 項 |
 | 同上（3.9.6），macOS | 282 項通過（`e908273`）；之後在本機只跑改到的測試檔，全套看 CI |
 | `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過（1.1.0） |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 126 次命令，離開碼與輸出都符合預期 |
@@ -40,7 +40,7 @@
 | repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 寫不進去的 `.git`、資料目錄：`preflight` 與 `doctor` 指出位置，`dispatch` 先拒絕、什麼都不建，訊息不是 traceback；Codex 最少的 `--add-dir` 不含家目錄；審查 session 不當成工程師但照樣攔截；已結案的單沒有 session 事件；`git` backend 不印 orca 命令、`orca` 照舊 | `test_access` |
-| 定時跑一輪：抓快照、記事件、讀畫面、送短訊、不重送；信任框、草稿、忙碌、逾時、結果不明都不送或不重送；同時兩輪、整輪時限、讀不到 GitHub；沒有 Orca 時只印內容；排程範例的語法 | `test_monitor` |
+| 定時跑一輪：抓快照、記事件、讀畫面、送短訊、不重送；信任框、草稿、逾時、Orca 拒收、送出前剛換手都不算送出；結果不明先不重送；統籌忙碌或心跳過期時照送；同時兩輪、整輪時限、讀不到 GitHub；沒有 Orca 時只印內容；排程範例的語法 | `test_monitor` |
 | 發布、回退、授權、研究、hook | `test_operations` |
 | 手冊的命令、連結、設定鍵、模板都能用 | `test_docs` |
 
@@ -150,7 +150,9 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 | 再跑一輪 | 「還沒通知 0」，沒有重送 |
 | 連不上 Orca | exit 3，`runtime_unavailable`，記成失敗 |
 
-沒有測：由排程啟動、真實模型收到短訊後處理佇列、真的 GitHub、統籌是 Codex 的畫面、Linux 與 Windows 上的 Orca、介面的建議字（沒能重現）。
+實測之後改了送出結果的判定（看 `accepted`、`writeSettlement`、`observation`），改後只用假的 `orca` 測過；欄位的意思讀自安裝的 Orca 1.4.323。
+
+沒有測：Orca 真的拒收、由排程啟動、真實模型收到短訊後處理佇列、真的 GitHub、統籌是 Codex 的畫面、Linux 與 Windows 上的 Orca、介面的建議字（沒能重現）。
 
 合併之後的階段沒有對真實 PR 做，改在隔離的暫存專案跑：真實 git、bare 遠端，CI 結論由在該 commit 執行檢查得出，GitHub 的回應用本機 JSON 代替，`simulate.py` 可以重跑。涵蓋：外人冒充審查、第一個加入 CI 的 PR、審查與證據過期、合併、主線變紅、修復、update-branch、存證、結案清理、防再犯、發布、部署命令、讀回、回退、換手。
 

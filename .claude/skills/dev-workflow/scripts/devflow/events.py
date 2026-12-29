@@ -10,7 +10,7 @@ import shlex
 from datetime import datetime
 
 from . import commitments, coordinator, research, slots, snapshot, talk
-from .util import OK, REFUSED, USAGE, DevflowError, append_lines, by_hand, epoch, iso, locked, one_line, read_json, read_lines, remind, write_json
+from .util import OK, REFUSED, SETUP, USAGE, DevflowError, append_lines, by_hand, epoch, iso, locked, one_line, read_json, read_lines, remind, write_json
 
 EVENTS, DONE, STATE = "events.jsonl", "events-done.jsonl", "events-state.json"
 URGENT, NOW, BATCH = "urgent", "now", "batch"
@@ -163,7 +163,10 @@ class Round:
         return f"新事件 {len(self.new)}、未處理 {len(self.pending)}、還沒通知 {len(self.left)}"
 
     def notice(self) -> str:
-        return self.p.text("wake_notice").format(count=len(self.pending))
+        try:
+            return self.p.text("wake_notice").format(count=len(self.pending))
+        except (LookupError, ValueError, AttributeError, TypeError):
+            raise DevflowError("text.wake_notice 只能用 {count} 這個佔位符；要寫出大括號時寫兩個", SETUP) from None
 
     def unattended(self, beat: dict | None) -> str:
         """佇列放太久沒有統籌處理時，要使用者做的事；"" 是還不用。"""

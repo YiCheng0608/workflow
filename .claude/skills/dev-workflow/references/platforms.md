@@ -19,13 +19,13 @@
 
 1. 在專案的管理 checkout 手動跑一次 `D events run`，結果符合預期才設排程。
 2. 排程的 `PATH` 通常只有系統目錄，找不到 `gh`、`orca`。用 `command -v python3 git gh orca` 查各自的目錄，寫進範例的 `PATH`；或在 `.devflow/workflow.local.json` 的 `tools` 寫它們的完整路徑。
-3. 把範例的 `{{…}}` 換成這台機器的值：`{{PROJECT}}` 是管理 checkout、`{{SKILL}}` 是這個 Skill 的目錄、`{{LOG}}` 是日誌檔、`{{PATH}}` 是上一步的目錄以 `:` 相連、`{{PYTHON}}` 是 `python3`。都用完整路徑。資料目錄另外用 `DEVFLOW_DATA_DIR` 指定時，也要寫進排程的環境變數。
+3. 把範例的 `{{…}}` 換成這台機器的值：`{{PROJECT}}` 是管理 checkout、`{{SKILL}}` 是這個 Skill 的目錄、`{{LOG}}` 是日誌檔、`{{PATH}}` 是上一步的目錄以 `:` 相連、`{{PYTHON}}` 是 `python3`，都用完整路徑；`{{NAME}}` 是自訂的英數名稱，一個專案一個，檔名、Label 與停用命令都用它。資料目錄另外用 `DEVFLOW_DATA_DIR` 指定時，也要寫進排程的環境變數。
 
 一個專案只設一個排程。同時跑到兩輪時，後到的印「另一輪還在跑」就結束。
 
 ### macOS：launchd
 
-存成 `~/Library/LaunchAgents/devflow.{{NAME}}.plist`，先用 `plutil -lint <檔>` 檢查：
+存成 `~/Library/LaunchAgents/devflow.{{NAME}}.plist`，先用 `plutil -lint <檔>` 檢查。值裡的 `&`、`<`、`>` 要寫成 `&amp;`、`&lt;`、`&gt;`：
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -54,7 +54,7 @@
 
 ### Linux：systemd timer
 
-存成 `~/.config/systemd/user/devflow-{{NAME}}.service` 與同名的 `.timer`，用 `systemd-analyze --user verify <檔>` 檢查：
+存成 `~/.config/systemd/user/devflow-{{NAME}}.service` 與同名的 `.timer`，用 `systemd-analyze --user verify <檔>` 檢查。值裡的 `%` 要寫成 `%%`：
 
 ```ini
 [Service]
@@ -72,6 +72,8 @@ OnUnitInactiveSec=2min
 [Install]
 WantedBy=timers.target
 ```
+
+使用者登出後 user timer 會停。登出後也要跑時，由使用者決定要不要執行 `loginctl enable-linger`：它讓這個使用者的所有 user 服務在登出後繼續跑。
 
 ### Linux：cron
 
@@ -100,11 +102,14 @@ WantedBy=timers.target
 | 3 | 這一輪有一段沒做到：GitHub 讀不到、沒有叫醒統籌，或超過總時限 |
 
 - GitHub 讀不到時印原因，只處理本機的承諾與 session 事件；舊快照不變，也不拿來判定。
-- 不送字、記成失敗：畫面有確認框、讀不到畫面或逾時、terminal 不在、輸入框有還沒送出的文字（Orca 的 `draft`；舊版 Orca 沒有這個欄位，看不出來）。介面自己顯示的灰色建議字通常不算在 `draft` 裡，算進去時一樣不送。
+- 不送字、記成失敗：畫面有確認框、讀不到畫面或逾時、terminal 不在、Orca 拒收（例如正由手機操作）、讀畫面時統籌剛開始換手或換了 terminal、輸入框有還沒送出的文字（Orca 的 `draft`；舊版 Orca 沒有這個欄位，看不出來）。介面自己顯示的灰色建議字通常不算在 `draft` 裡，算進去時一樣不送。
+- 確認框字樣比對整個畫面：畫面上只是文字提到「Esc to cancel」這類字樣時也會擋，讓它捲出畫面就好。
 - 不送字、不記失敗：沒有統籌心跳、統籌正在換手。
-- 連續沒送成時日誌會印「待使用者：從…起連續 N 次沒有送成」。到那個 terminal 選好確認框，或送出、清掉輸入框的文字，下一輪就會送。
-- 送出後不知道結果（逾時、被中斷、結果寫不進去）：`monitor.wake_retry_minutes` 內不重送同一批，之後還沒處理才再送一次，所以統籌可能收到重複的短訊。
+- 統籌的心跳過期時照送，送到它最後登記的 terminal：閒置等事件的統籌本來就不會更新心跳。
+- 連續沒送成時日誌會印「待使用者：從…起連續 N 次沒有送成或結果不明」，只算現在還沒通知的那批。到那個 terminal 選好確認框，或送出、清掉輸入框的文字；急件下一輪就會送，其他的等 `monitor.wake_retry_minutes`。
+- 送出後不知道結果（逾時、被中斷、結果寫不進去、Orca 沒說清楚有沒有寫進去、收下之後停在權限確認框或程序換過了）：`monitor.wake_retry_minutes` 內不重送同一批，之後還沒處理才再送一次，所以統籌可能收到重複的短訊。
 - 統籌正在做事時照送，短訊排在它的輸入佇列，不會打斷。
+- 手動送時由送的人看 `orca terminal send` 印的結果：`result.send.accepted` 是 `true`、沒有「delivery was not observed」的警告，才跑 `D events woke`；不是就跑 `D events woke --failed <原因>`。
 - 剩下的風險：讀完畫面到 Orca 按下 Enter 之間約 1 秒。這段時間使用者剛好打的字會和短訊一起送出；剛跳出的確認框由 Orca 拒收，Orca 認不出的選單擋不到。terminal 裡的代理已經結束、只剩 shell 時，短訊會被當成一行不存在的命令，但記成已送出；過了 `monitor.stale_minutes` 日誌會印「待使用者：請開統籌」。
 - 被強制結束的一輪不會擋住下一輪。它留下的資料鎖最多 60 秒後自動收回。
 
