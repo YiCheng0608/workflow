@@ -187,6 +187,27 @@ class Docs(unittest.TestCase):
                              ("沒有網路時", "`snapshot import`"), ("寫入 GitHub", "只印命令")):
             self.assertIn(words, row("和 stock-lab 不同的地方", start))
 
+    def test_a_successor_reads_the_overview_before_the_threads(self):
+        manual = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8")
+        take = next(x for x in manual.split("## 換手\n")[1].splitlines() if x.startswith("2. "))
+        for text in (take, self.section("references/coordinator.md", "開始")):
+            self.assertIn("(#讀現況頁)", text)
+        steps = [x for x in self.section("references/coordinator.md", "讀現況頁").splitlines() if re.match(r"\d\. ", x)]
+        for step, needed in zip(steps, (("`D snapshot fetch`，再 `D events poll`", "過期"), ("`D patrol --overview`",), ("`D patrol --overview --closed <檔>`", "未查完"),
+                                        ("只是索引", "之前，先讀那張單的本文", "`決定：`"), ("不當成沒有", "不當成決定"))):
+            for words in needed:
+                self.assertIn(words, step)
+        self.assertEqual(len(steps), 5)
+
+    def test_the_source_map_says_where_the_overview_comes_from(self):
+        text = (ROOT / "docs" / "dev-workflow" / "SOURCE_MAP.md").read_text(encoding="utf-8")
+        for title, start, needed in (("stock-lab 規則", "接手先讀現況頁", ("tools/ops/overview.py", "COORDINATOR_REFERENCE.md", "d1d72102", "只讀", "只寫在手冊")),
+                                     ("交付規則的實際事件", "接手讀現況頁", ("沒有找到", "`stock-lab #804`")),
+                                     ("和 stock-lab 不同的地方", "現況頁的資料", ("離線", "未查完"))):
+            row = next(x for x in text.split(f"## {title}\n")[1].split("\n## ")[0].splitlines() if x.startswith(f"| {start}"))
+            for words in needed:
+                self.assertIn(words, row)
+
     def test_the_rule_table_setting_points_to_the_template(self):
         row = next(x for x in (SKILL / "references" / "config.md").read_text(encoding="utf-8").splitlines() if x.startswith("| `lessons.table` |"))
         self.assertIn("(../assets/templates/guardrails.md)", row)

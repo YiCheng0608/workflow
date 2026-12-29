@@ -116,7 +116,7 @@ class Overview(Flow):
                 out = self.page(code=code)
                 self.assertIn(want, self.part(out, "進行中的單"))
                 self.assertIn("## 還沒開始的單", out)
-        lost = "判定不了（快照的 PR #9 缺欄位，重新匯入）"
+        lost = "判定不了（快照的 PR #9 缺欄位，重新抓取）"
         check("baseRefName", None, lost)
         self.git("worktree", "remove", str(self.tree()))
         check("headRefOid", None, f"等：未查完｜{lost}", 11)

@@ -59,7 +59,7 @@ class Coordinator(Flow):
         self.assertIn("已寫換手標記", self.err)
         out = self.cli("coordinator", "take-over", "coord-1", "--terminal", "term_b", "--session", "coord-2")
         self.assertIn("coord-1 退役", out)
-        self.assertIn("devflow.py patrol --overview", out)
+        self.assertIn("devflow.py patrol --overview（快照過期時先跑 snapshot fetch，再跑 events poll）", out)
         self.assertIn("動作前再讀那張單的原文", out)
         self.assertRegex(out, "舊 terminal term_a：先讀畫面，有使用者送出的交代就補.*沒送出的文字.*先向使用者確認")
         self.cli("coordinator", "abort", code=1)

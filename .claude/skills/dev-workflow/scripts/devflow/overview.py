@@ -81,7 +81,7 @@ def blockers(p, snap, prs: list[dict]) -> list[str]:
         except DevflowError as e:
             out.append(f"判定不了（{e}）")
         except MISSING:
-            out.append(f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新匯入）")
+            out.append(f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新抓取）")
     return out
 
 
@@ -91,7 +91,7 @@ def judge(p, snap, n: int, pr: dict, now: float) -> slots.Verdict:
     try:
         return slots.judge(p, snap, n, trees, now)
     except MISSING:
-        return slots.Verdict(n, True, "unknown", f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新匯入）", trees)
+        return slots.Verdict(n, True, "unknown", f"判定不了（快照的 PR #{pr['number']} 缺欄位，重新抓取）", trees)
 
 
 def waiting_for(p, snap, state: str, prs: list[dict], asked: bool) -> str:
@@ -291,7 +291,7 @@ def queue(p, snap, q, source: dict[str, dict]) -> tuple[list[str], list[str]]:
     if seen is None:
         notes.append("未查完：還沒跑過 events poll，新留言與 CI 不在事件裡")
     elif snap.problem or seen < snap.at:
-        notes.append(f"未查完：事件只收到 {when(p, q.state['snapshot_at'])} 的快照，匯入新快照後跑 events poll")
+        notes.append(f"未查完：事件只收到 {when(p, q.state['snapshot_at'])} 的快照，抓新快照後跑 events poll")
     return out, notes
 
 

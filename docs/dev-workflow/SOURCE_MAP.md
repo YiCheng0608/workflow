@@ -14,7 +14,8 @@
 | 唯一統籌、心跳、換手、退役 | `docs/COORDINATOR.md`、`tools/ops/take_over.sh`、`coordinator_lib.sh` | `coordinator …`；`coordinator.py` | 命令、hook |
 | 換手條件自動偵測 | `tools/ops/compact_hook.sh`、`tools/ops/session_cost.py`、`docs/ops/COORDINATOR_REFERENCE.md`「換手偵測」（`d1d72102`） | `patrol`、`coordinator beat`；`coordinator.py`、`guard.py`（`PostCompact`） | 提醒（exit 10） |
 | 換手空窗 | `docs/ops/COORDINATOR_REFERENCE.md`「執行換手」（`d1d72102`） | [coordinator](../../.claude/skills/dev-workflow/references/coordinator.md)「換手空窗」 | 只寫在手冊；舊統籌的統籌寫入由命令擋 |
-| 接回統籌與工程師 session | 同上「resume 統籌」「工程師 terminal 與 resume」、`docs/ops/AGENT_PROVIDERS.md`（`d1d72102`） | 同上「接回 session」 | 只寫在手冊；退役的 session 由命令、hook 擋 |
+| 接手先讀現況頁，動作前再讀原文 | `tools/ops/overview.py`、`docs/ops/COORDINATOR_REFERENCE.md`「開啟命令」的接手文與 `patrol.sh --overview` 的說明（`d1d72102`） | `patrol --overview`、`coordinator take-over` 印的命令；`overview.py`；`coordinator.md`「讀現況頁」 | 頁面只讀，不改離開碼；先讀頁面與原文只寫在手冊 |
+| 接回統籌與工程師 session | `docs/ops/COORDINATOR_REFERENCE.md`「resume 統籌」「工程師 terminal 與 resume」、`docs/ops/AGENT_PROVIDERS.md`（`d1d72102`） | 同上「接回 session」 | 只寫在手冊；退役的 session 由命令、hook 擋 |
 | 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
 | 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
 | 一次抓完 GitHub 狀態：每次呼叫有時限，沒讀到就寫「未查完」 | `tools/ops/monitor.sh`（`gh_call`、`MONITOR_CALL_TIMEOUT`）、`tools/ops/patrol.sh`（提問的 GraphQL 查詢）（`d1d72102`） | `snapshot fetch`，同時跑 `snapshot commands` 那份唯讀查詢；離線時 `snapshot import`；`snapshot.py` | 命令（任一查詢不成就 exit 2、不換快照；快照過期或未查完時後面的命令不判定） |
@@ -53,6 +54,7 @@
 | 開 PR 後設「待整合」 | 沒有找到事故，只有規則 |
 | 文件原則 | 沒有找到事故，只有規則 |
 | 換手條件自動偵測 | 有三次。`stock-lab #534`：換手提示被濾掉，壓縮 6 次才換手（門檻 2 次），之後以離開碼表示；`stock-lab #811`：子代理的壓縮算進統籌，實際 1 次算成 2 次而提早換手；`stock-lab #958`：context 門檻 450,000 高於約 367,000 的自動壓縮點，從未觸發，改成 320,000 |
+| 接手讀現況頁 | 沒有找到因為接手沒讀全而出的事故。起因是量：`stock-lab #804` 記錄接手要讀約 436 KB，其中 open 的單約 340 KB。同一張單的比對發現只讀第一行會漏掉寫在內文的更正（`stock-lab #702`），所以動作前要讀原文 |
 | 找先例 | 有。`stock-lab #1865`：讀研究 DB 開檔失敗，查出從 `stock-lab #486` 起共 8 次，前幾次多半各自改掛載或連線方式繞過；這次改成共用入口加檢查 |
 | 選層理由 | 有。`stock-lab #1275`：結案時漏勾 AC 兩次（`stock-lab #1043`、`stock-lab #1147`），PR 逐層寫出架構、型別、lint／CI 為什麼做不到，選在結案命令擋下並配測試；`stock-lab #1865` 選架構層，也配了測試 |
 | 一次抓完 GitHub 狀態 | 有一件相關的。`stock-lab #1613`：monitor 每輪拖到 5～15 分鐘，當時的紀錄看不出卡在哪。之後量 3 小時沒有重現：一輪的時間主要花在 Orca 的清單呼叫，主機重負載時所有呼叫一起變慢；清單改和 `gh` 同時跑並另設時限，launchd 的 `ProcessType` 換成 `Interactive` 後，3 小時內相鄰兩輪最長 99 秒。沒有找到因為 `gh` 只讀到一部分而誤判的事故 |
@@ -176,6 +178,10 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 換手條件讀不到時 | stock-lab 記連續讀不到 context 的次數，3 次以上加印提醒。這裡每次都印原因並請統籌手動給，不記連續次數 |
 | 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
 | 舊輸入框沒送出的文字 | stock-lab 查到它可能是介面的建議字（[8011593394](https://github.com/YiCheng0608/stock-lab/issues/1836#issuecomment-8011593394)）。這裡要先向使用者確認，才能當成交代 |
+| 現況頁的資料 | stock-lab 的 `patrol.sh --overview` 當場以 GraphQL 查，留言超過 100 則再補一次。這裡離線，讀快照與本機狀態；留言滿一頁、快照過期都標「未查完」 |
+| 現況頁的內容 | stock-lab 分索引、`--full` 與 `--overview <單號>` 三層，索引只留最後一則留言，另抓內文裡統籌要做的句子與更正。這裡只有一層：每類留言最近一則的第一行與連結，加上等誰；不抓內文的句子，由動作前讀原文補 |
+| 已關但 AC 沒收齊的單 | stock-lab 由 `take_over.sh` 查最近 48 小時關閉的單，不算 `NOT_PLANNED` 與 `DUPLICATE`。這裡由 `--closed` 讀已關的單（上限 1000 張），這兩種也列出並標關閉原因 |
+| 留言的作者 | stock-lab 的現況頁以統籌標記分「統」「工」。這裡看 GitHub 的作者身分：外人與身分不明的都標出來，不當成決定 |
 | 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
 | 規則對照表 | stock-lab 直接維護 `docs/GUARDRAILS.md`，沒有範本，也沒有程式查有沒有更新。這裡新增範本，`lesson prove` 在設了 `lessons.table` 而這次沒改到它時提醒；只看檔案有沒有改，不看內容。stock-lab 對照表的內容沒有搬 |
 | 記錄第二次 | stock-lab 沒有記錄命令，先例只寫在 PR。這裡先 `lesson record` 先例、最後才記這次，結案時才會在這次的單提醒 |
