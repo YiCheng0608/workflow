@@ -19,7 +19,7 @@ from contextlib import contextmanager
 
 from . import coordinator, events, snapshot, talk
 from .snapshot import SIGNALS, STOPS
-from .util import OK, PARTIAL, SETUP, DevflowError, append_lines, iso, locked
+from .util import OK, PARTIAL, SETUP, DevflowError, append_lines, epoch, iso, locked
 
 try:
     import fcntl
@@ -224,7 +224,7 @@ def open_request(q: events.Queue, chat: str) -> dict | None:
 
 
 def settle(p, logs, r: events.Round, chat: str, before: dict, now: float) -> tuple[events.Round, str]:
-    """先查上一次：收下了就補記；（新的判定, 這一輪不能再送的原因）。退回或沒有結論時照常再送。"""
+    """先查上一次：收下了就補記；（新的判定, 同一批還不能再送的原因）。退回或沒有結論時照常再送。"""
     found, why = turn(p, before["request"], LOOKUP_SECONDS, LOOKUP_LIMIT)
     if found in (WAITING, UNREAD):
         return r, why
@@ -310,9 +310,10 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
         if working and not why:
             print(f"統籌的 Chat 正在回合中，這一輪不送，下一輪再看：{r.notice()}")
             return PARTIAL
-        if hold and not why:
-            print(f"上一次的短訊還沒有結論（{hold}），這一輪不送，下一輪再查")
-            ask_user(logs, chat)
+        if hold and not why and not r.wake_after(before["upto"]):  # 只擋同一批；之後的新事件照常叫
+            print(f"上一次的短訊還沒有結論（{hold}），同一批不重送，下一輪再查")
+            if clock() - epoch(before["at"]) >= p["monitor"]["wake_retry_minutes"] * 60:
+                print(f"待使用者：{before['at']} 送出的短訊一直沒有結論，請到統籌的 Chat 看一下")
             return PARTIAL
     now = clock()
     text, upto = begin(p, logs, r, now)
@@ -328,18 +329,29 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
     else:
         result, why = send(p, terminal, text)
     more = {"request": request, "to": terminal} if request else {}
-    if more and result != NOT_SENT:  # 等回合之前先寫下 requestId：這時被中斷，下次仍查得到
+
+    def note(detail: str) -> bool:
+        """寫下帶 requestId 的「結果不明」；寫不進去是 False。"""
         try:
             with SIGNALS, locked(logs, "events"):
-                append_lines(logs / events.EVENTS, [events.wake_row(now, False, upto, why or "Chat 已收下，還沒查到回合", unsure=True, **more)])
+                append_lines(logs / events.EVENTS, [events.wake_row(now, False, upto, detail, unsure=True, **more)])
+            return True
         except (OSError, DevflowError) as e:
             print(f"requestId {request} 沒有記下來（{e}）")
+            return False
+
+    noted = False
+    if more and result != NOT_SENT:  # 等回合之前先寫：這時被中斷，下次仍查得到
+        noted = note(why or "Chat 已收下，還沒查到回合")
         if result == SENT:
             result, why = turn(p, request, TURN_SECONDS, TURN_LIMIT)
             result = {"": SENT, WAITING: UNSURE, UNREAD: UNSURE}.get(result, result)
     retry = p["monitor"]["wake_retry_minutes"]
+    if more and result == UNSURE and not noted:
+        noted = note(why)
+    later = f"{retry} 分鐘內不重送同一批，之後還沒處理" + ("就先查這一次，沒收下才再送" if noted else "會再送一次")
     if result == UNSURE:
-        print(f"不確定有沒有送到：{why}。{retry} 分鐘內不重送同一批，之後還沒處理" + ("就先查這一次，沒收下才再送" if more else "才再送一次"))
+        print(f"不確定有沒有送到：{why}。{later}")
         ask_user(logs, chat)
         return PARTIAL
     said = f"已送出：{text}" + (f"（{why}）" if why else "") if result == SENT else f"沒有送字：{why}。要通知的內容：{text}"
@@ -347,7 +359,7 @@ def wake(p, logs, r: events.Round, clock, end: float) -> int:
         with SIGNALS, locked(logs, "events"):
             append_lines(logs / events.EVENTS, [events.wake_row(now, result == SENT, upto, why, **more)])
     except (OSError, DevflowError) as e:
-        print(f"{said}\n這個結果沒有記下來（{e}）。{retry} 分鐘內不重送同一批，之後還沒處理會再送一次")
+        print(f"{said}\n這個結果沒有記下來（{e}）。{later}")
         return PARTIAL
     print(f"{said}\n" + (f"已通知到 seq {upto}" if result == SENT else "喚醒失敗已記"))
     if result == SENT:

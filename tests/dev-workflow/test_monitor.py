@@ -707,12 +707,48 @@ class ChatResult(ChatRounds):
             with self.subTest(waiting):
                 self.outcome(wait=waiting, code=3)
                 for now in (AT_11, AT_25):
-                    self.assertIn("還沒有結論", self.run_(now, code=3))
+                    out = self.run_(now, code=3)
+                    self.assertIn("同一批不重送", out)
+                    self.assertIn("待使用者", out)
                 self.assertEqual(self.sent(), 1)
                 self.assertEqual(self.orca_calls("wait")[-1]["argv"][-2], "5")
                 self.plan["wait"] = {"out": followed("done", outcome="success")}
                 self.assertIn("補記到 seq 2", self.run_(AT_25))
                 self.assertEqual(self.sent(), 1)
+
+    def test_new_events_are_told_while_the_last_one_has_no_answer(self):
+        for waiting in (followed("timed_out", stage="queued"), followed("unproven", reason="unread")):
+            with self.subTest(waiting):
+                self.replies["issue list"]["out"][0]["comments"] = [self.comment(5, self.secret)]
+                self.outcome(wait=waiting, code=3)
+                for nth, now in enumerate((AT_5, AT_11, AT_25), 2):  # 重試時間內外都一樣
+                    self.replies["issue list"]["out"][0]["comments"].append(self.comment(5, f"提問：第 {nth} 個？"))
+                    self.run_(now, code=3)
+                    self.assertEqual(self.sent(), nth)
+                self.replies["issue list"]["out"][0]["comments"].append(self.comment(5, "回報：好了"))  # 不急的，還沒到搭下一次的時間
+                self.assertIn("同一批不重送", self.run_("2026-12-28T10:36:00+08:00", code=3))
+                self.assertEqual(self.sent(), 4)
+
+    def test_the_request_is_written_after_the_turn_when_it_could_not_be_before(self):
+        lock = self.logs / ".events.lock"
+        self.plan["send"]["make"] = str(lock)  # 收下的同時佇列被別人鎖住
+        self.plan["wait"] = {"out": followed("timed_out", stage="queued"), "sleep": 3}
+        proc = self.start_run()
+        self.wait_for(lambda: self.orca_calls("wait"))
+        lock.unlink()
+        out = proc.communicate(timeout=60)[0]
+        self.assertIn("沒有記下來", out)
+        self.assertIn("就先查這一次", out)
+        self.assertEqual(self.wakes()[-1]["request"], REQUEST)
+
+    def test_a_request_that_is_never_written_is_not_promised(self):
+        lock = self.logs / ".events.lock"
+        self.plan["send"]["make"] = str(lock)
+        self.plan["wait"] = {"out": followed("timed_out", stage="queued")}
+        out = self.run_(code=2)  # 佇列一直被鎖住，最後也讀不了連續次數
+        lock.unlink()
+        self.assertIn("之後還沒處理會再送一次", out)
+        self.assertNotIn("request", self.wakes()[-1])
 
     def test_a_later_failure_does_not_hide_the_unsettled_request(self):
         self.outcome(refused("runtime_unavailable", orchestrationRequestId=REQUEST), code=3)

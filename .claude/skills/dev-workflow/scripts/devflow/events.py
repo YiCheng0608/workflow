@@ -158,6 +158,12 @@ class Round:
         left = [e for e in self.left if e["seq"] > last["upto"]] if last and last.get("unsure") and not retry else self.left
         self.wake = bool(left) and wake_due(p, left, new, now, retry)
         self.unsure = len(self.left) - len(left)
+        self.retry = retry
+
+    def wake_after(self, seq: int) -> bool:
+        """只看 seq 之後的事件，照同樣的規則要不要喚醒。"""
+        newer = [e for e in self.left if e["seq"] > seq]
+        return bool(newer) and wake_due(self.p, newer, self.new, self.now, self.retry)
 
     def counts(self) -> str:
         return f"新事件 {len(self.new)}、未處理 {len(self.pending)}、還沒通知 {len(self.left)}"
