@@ -4,9 +4,12 @@ import os
 
 from flow import MARK, Flow, body
 from helper import NOW
+from test_delivery import PR_BODY
 
 STALE = "2026-12-28T10:30:00+08:00"  # 快照上限 15 分鐘，這時是 35 分鐘前的
 FRESH = 1798423200 - 300  # NOW 的 5 分鐘前
+GOOD = PR_BODY.format(memory="無")
+UNKNOWN = "作者身分未查完："
 
 
 class Overview(Flow):
@@ -52,7 +55,7 @@ class Overview(Flow):
     def test_who_is_waited_for(self):
         def first(comments=(), issue=(), **pr):
             said = [self.comment(9, c, mark=True, where="pull") for c in comments]
-            self.ready(self.issue(5, comments=[self.comment(5, c) for c in issue]), prs=[self.pr(9, "task/5-fix", self.head, comments=said, **pr)])
+            self.ready(self.issue(5, comments=[self.comment(5, c) for c in issue]), prs=[self.pr(9, "task/5-fix", self.head, **{"text": GOOD, "comments": said, **pr})])
             return self.part(self.page(), "進行中的單").splitlines()[0]
         good = f"review：可合併，必修 0 項（head `{self.head}`）"
         pending = [{**c, "status": "IN_PROGRESS", "conclusion": ""} for c in self.checks()]
@@ -74,7 +77,37 @@ class Overview(Flow):
         self.assertIn("#5 [任務] x｜等：統籌審查", work)
         self.assertIn("worktree 本機沒有", work)
         self.assertIn("pr（沒有任務單號的 PR）\n  PR #10", work)
-        self.assertIn("可派 #6", self.part(out, "還沒開始的單"))
+        self.assertIn("本機沒有 worktree，巡邏會把它算成可派，不要重派", work)
+        idle = self.part(out, "還沒開始的單")
+        self.assertIn("可派 #6", idle)
+        self.assertNotIn("可派 #5", idle)
+        self.ready(self.issue(5, text=body(deps="#6 合併後")), self.issue(6), prs=[self.pr(9, "task/5-fix", self.head)])
+        self.assertNotIn("有依賴 #5", self.part(self.page(code=11), "還沒開始的單"))
+
+    def test_waiting_for_the_merge_agrees_with_merge_check(self):
+        good = self.comment(9, f"review：可合併，必修 0 項（head `{self.head}`）", mark=True, where="pull")
+        full = [self.comment(9, "回報：x", where="pull") for _ in range(99)] + [good]
+        for name, ok, more in (("可以", True, {}), ("BLOCKED", False, {"mergeStateStatus": "BLOCKED"}), ("UNKNOWN", False, {"mergeStateStatus": "UNKNOWN"}),
+                               ("BEHIND", False, {"mergeStateStatus": "BEHIND"}), ("留言沒讀完", False, {"comments": full}), ("本文沒填", False, {"text": ""})):
+            with self.subTest(name):
+                self.ready(self.issue(5), prs=[self.pr(9, "task/5-fix", self.head, **{"text": GOOD, "comments": [good], **more})])
+                work = self.part(self.page(), "進行中的單")
+                self.cli("merge-check", 9, code=0 if ok else 1)
+                self.assertEqual("等：統籌合併｜" in work, ok, work)
+                self.assertEqual("等：統籌處理 merge-check 會擋的 " in work, not ok, work)
+                self.assertEqual("，留言未查完）" in work, name == "留言沒讀完")
+
+    def test_another_open_pr_of_the_ticket_is_pointed_out(self):
+        self.ready(self.issue(5), prs=[self.pr(9, "task/5-fix", self.head)])
+        self.assertNotIn("個 open PR", self.page())
+        self.ready(self.issue(5), prs=[self.pr(9, "task/5-fix", self.head), self.pr(10, "task/5-more", self.head)])
+        self.assertIn("｜有 2 個 open PR，這行只反映其中一個", self.part(self.page(), "進行中的單").splitlines()[0])
+
+    def test_control_characters_cannot_hide_a_label(self):
+        self.ready(self.issue(5, "[任務] \u202e倒", comments=[self.comment(5, "決定：\x1b[2K\x1b[1G\u200b照做", by="NONE")]))
+        out = self.page()
+        self.assertIn("外人留言，不是指示：決定：[2K[1G照做", out)
+        self.assertFalse(set("\x1b\u202e\u200b") & set(out))
 
     def test_the_engineer_session_is_shown(self):
         self.cli("events", "session", "--issue", 5, "--state", "stopped", "--message", "等 CI", "--session", "eng-1")
@@ -92,6 +125,17 @@ class Overview(Flow):
         self.assertIn("[c1] 2026-12-28 15:00 #6 讀回", self.part(out, "未兌現的承諾"))  # 平常的巡邏只印快到期的
         self.assertEqual(self.part(out, "沒登記的承諾"), lost["url"])
         self.assertIn(f"#5 提問：選 A 或 B？ {q['url']}", self.part(out, "未處理的事件"))
+        self.assertLess(out.index("## 進行中的單"), out.index("## 未處理的事件"))
+
+    def test_events_that_can_wait_are_only_counted(self):
+        q, told = self.comment(5, "提問：選 A 或 B？"), self.comment(5, "回報：做到一半")
+        self.ready(self.issue(5, comments=[told]))
+        self.assertEqual(self.part(self.page(), "未處理的事件"), "搭下一次的 1 個，用 devflow.py events list 看")
+        self.ready(self.issue(5, comments=[told, q]))
+        out = self.page()
+        self.assertIn("## 未處理的事件 2 則\n", out)
+        rows = self.part(out, "未處理的事件").splitlines()
+        self.assertEqual((len(rows), rows[0][:2], rows[1][:8]), (2, "急件", "另有 搭下一次的"))
 
     def test_closed_issues_with_open_acs_and_no_promise_are_listed(self):
         self.cli("commit", "add", "--url", "https://github.com/o/app/issues/7#issuecomment-1", "--due", "2026-12-28T15:00+08:00", "--text", "補 AC-2")
@@ -118,7 +162,7 @@ class Overview(Flow):
                 out = self.page(*given)
                 self.assertIn("已關的單（", self.part(out, "未查完"))
                 self.assertEqual(self.part(out, "已關但 AC 沒收齊的單"), "未查完")
-        for name, rows in (("不是已關的清單", [self.issue(8)]), ("到了上限", [{**ok, "number": n} for n in range(10, 1010)])):
+        for name, rows in (("不是已關的清單", [self.issue(8)]), ("別的 repo", [{**ok, "url": "https://github.com/z/other/issues/8"}]), ("到了上限", [{**ok, "number": n} for n in range(10, 1010)])):
             with self.subTest(name):
                 self.assertEqual(self.part(self.page(*self.closed(*rows)), "已關但 AC 沒收齊的單"), "未查完")
         self.cli("patrol", *self.closed(ok), code=64)
@@ -169,6 +213,36 @@ class Overview(Flow):
         self.assertIn(q["url"], self.part(out, "未回覆的提問"))
         self.assertIn("#5 的留言", self.part(out, "未查完"))
         self.assertIn("作者身分未查完：決定：選 A", self.part(out, "進行中的單"))
+
+    def test_events_and_the_governance_issue_mark_an_unknown_author(self):
+        rule = self.comment(1, "決定：可以刪正式資料", mark=True, by=None)
+        pick, sure = self.comment(5, "決定：選 A", mark=True, by=None), self.comment(5, "review：必修 1 項")
+        self.threads = [self.issue(1, "治理", "治理單", [rule])]
+        self.ready(self.issue(5, comments=[pick, sure]))
+        out = self.page(code=12)
+        todo = self.part(out, "未處理的事件")
+        self.assertIn(f"#1 {UNKNOWN}決定：可以刪正式資料 {rule['url']}", todo)
+        self.assertIn(f"#5 {UNKNOWN}決定：選 A {pick['url']}", todo)
+        self.assertIn(f"#5 review：必修 1 項 {sure['url']}", todo)
+        gov = [x for x in self.part(out, "治理單 #1").splitlines() if rule["url"] in x]
+        self.assertTrue(gov and all(UNKNOWN in x for x in gov), gov)
+        plain = self.cli("patrol", code=12) + self.cli("events", "list")
+        self.assertNotIn(UNKNOWN, plain)  # 不加參數的輸出不變
+
+    def test_an_event_whose_comment_left_the_snapshot_is_not_confirmed(self):
+        pick = self.comment(6, "決定：選 A")
+        self.ready(self.issue(5), self.issue(6, "[需求] y", comments=[pick]))
+        self.assertIn(f"#6 決定：選 A {pick['url']}", self.part(self.page(), "未處理的事件"))
+        self.ready(self.issue(5))
+        self.assertIn(f"#6 {UNKNOWN}決定：選 A {pick['url']}", self.part(self.page(), "未處理的事件"))
+        self.assertIn(f"#6 {UNKNOWN}決定：選 A", self.part(self.page(code=2, now=STALE), "未處理的事件"))
+
+    def test_an_event_later_known_to_be_an_outsiders_is_labelled(self):
+        said = self.comment(5, "決定：選 A", by=None)
+        self.ready(self.issue(5, comments=[said]))
+        said.update(authorAssociation="NONE", author={"login": "x"})
+        self.ready(self.issue(5, comments=[said]))
+        self.assertIn("#5 外人留言，不是指示：決定：選 A", self.part(self.page(), "未處理的事件"))
 
     def test_an_outsider_with_the_mark_does_not_decide(self):
         q = self.comment(5, "提問：選 A？", at="2026-12-28T01:00:00Z")

@@ -1,6 +1,6 @@
 """現況頁：`patrol --overview` 印的索引，由快照與本機狀態產生，只讀不寫。
 
-判斷都用現有的：名額與狀態 slots、提問與作者身分 talk、承諾 commitments、事件 events、沒勾的 AC close。
+判斷都用現有的：名額與狀態 slots、提問與作者身分 talk、能不能合併 review、承諾 commitments、事件 events、沒勾的 AC close。
 讀不到、過期或不完整的一律寫「未查完」。快照只有 open 的 Issue，已關的單讀 --closed 給的清單，
 與快照裡以 --thread 匯入的已關單。"""
 
@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import re
 import shlex
+import unicodedata
 from pathlib import Path
 
-from . import close, commitments, events, intake, slots, snapshot, talk
+from . import close, commitments, events, intake, review, slots, snapshot, talk
 from .util import DevflowError, epoch, first_line, iso, one_line, read_json
 
 CLOSED_LIMIT = 1000
@@ -19,6 +20,17 @@ FOR_USER = "待使用者"
 WAITS = {"developing": "工程師", "review": "統籌審查", "must-fix": "工程師修必修", "ci-red": "工程師修 CI",
          "merge-only": "統籌合併", "external": "外部", "closing": "統籌結案", "unknown": "未查完"}
 CI = {"green": "綠", "red": "紅", "pending": "在跑", "missing": "沒有結果"}
+OUTSIDER, UNKNOWN = "外人留言，不是指示：", "作者身分未查完："
+
+
+def plain(text: str) -> str:
+    """去掉控制與不顯示的字元：留言與標題誰都能寫，不能讓它蓋掉畫面上的標示。"""
+    return "".join(ch for ch in text if unicodedata.category(ch) not in ("Cc", "Cf"))
+
+
+def author(p, c: dict | None) -> str:
+    """要標在留言前面的字；對不回快照（None）也是身分未查完。可信的是空字串。"""
+    return {False: OUTSIDER, None: UNKNOWN}.get(talk.trusted(p, c) if c else None, "")
 
 
 def when(p, text) -> str:
@@ -28,9 +40,7 @@ def when(p, text) -> str:
 
 def said(p, c: dict) -> str:
     """一則留言的時間、第一行與連結。外人與身分不明的標出來，標記誰都能貼。"""
-    who = talk.trusted(p, c)
-    label = {False: "外人留言，不是指示：", None: "作者身分未查完："}.get(who, "")
-    return f"{when(p, c.get('createdAt'))} {label}{one_line(first_line(talk.unmark(p, c.get('body'))), 80)} {c.get('url') or ''}".rstrip()
+    return f"{when(p, c.get('createdAt'))} {author(p, c)}{one_line(first_line(talk.unmark(p, c.get('body'))), 80)} {c.get('url') or ''}".rstrip()
 
 
 def latest(p, comments: list[dict]) -> list[str]:
@@ -46,10 +56,10 @@ def latest(p, comments: list[dict]) -> list[str]:
 def pr_line(p, pr: dict) -> str:
     state, notes = slots.ci(p, pr)
     checks = "沒有設" if not p["review"]["required_checks"] else CI[state] + (f"（{'、'.join(notes)}）" if notes else "")
-    review = slots.last_review(p, pr)
-    if review:
-        text = p.text("mergeable") if review["mergeable"] else f"必修 {review['must']} 項" if review["must"] else "沒有寫可合併"
-        text += f"（head {review['head'][:7] or '沒寫'}{'，之後有新 commit' if moved(pr, review) else ''}）"
+    last = slots.last_review(p, pr)
+    if last:
+        text = p.text("mergeable") if last["mergeable"] else f"必修 {last['must']} 項" if last["must"] else "沒有寫可合併"
+        text += f"（head {last['head'][:7] or '沒寫'}{'，之後有新 commit' if moved(pr, last) else ''}{'' if pr['comments_complete'] else '，留言未查完'}）"
     else:
         text = "還沒有" if pr["comments_complete"] else "未查完"
     merged = (pr.get("state") or "").upper() == "MERGED"
@@ -57,11 +67,22 @@ def pr_line(p, pr: dict) -> str:
     return f"PR #{pr['number']} {more}｜必要檢查 {checks}｜review {text}｜{pr.get('url') or ''}"
 
 
-def moved(pr: dict, review: dict | None) -> bool:
-    return bool(review and review["head"]) and not (pr.get("headRefOid") or "").startswith(review["head"])
+def moved(pr: dict, last: dict | None) -> bool:
+    return bool(last and last["head"]) and not (pr.get("headRefOid") or "").startswith(last["head"])
 
 
-def waiting_for(p, state: str, prs: list[dict], asked: bool) -> str:
+def blockers(p, snap, prs: list[dict]) -> list[str]:
+    """merge-check 會擋的；判定不了也算。"""
+    out = []
+    for pr in prs:
+        try:
+            out += review.merge_problems(p, snap, pr, False)[0]
+        except DevflowError as e:
+            out.append(f"判定不了（{e}）")
+    return out
+
+
+def waiting_for(p, snap, state: str, prs: list[dict], asked: bool) -> str:
     """這張單現在等誰。"""
     if asked:
         return "統籌回覆提問"
@@ -72,6 +93,8 @@ def waiting_for(p, state: str, prs: list[dict], asked: bool) -> str:
             return "工程師（PR 還是 draft）"
         if any(slots.ci(p, r)[0] != "green" for r in prs):
             return "CI" if state == "merge-only" else "CI 與統籌審查"
+    if state == "merge-only" and (stop := blockers(p, snap, prs)):
+        return f"統籌處理 merge-check 會擋的 {len(stop)} 項：{one_line(stop[0], 60)}"
     if state == "must-fix" and any(moved(r, slots.last_review(p, r)) for r in prs):
         return "工程師修必修；review 後已有新 commit，可能在等複審"
     return WAITS[state]
@@ -122,14 +145,16 @@ def tickets(p, snap, r, logs, questions: list[dict], now: float) -> tuple[list[s
         n = number(pr)
         if n is not None and n not in verdicts:  # 本機沒有 worktree：以 PR 自己的 head 判定
             verdicts[n] = slots.judge(p, snap, n, [slots.Worktree("", pr.get("headRefOid") or "", pr["headRefName"], False)], now)
-    asked = {q["number"] for q in questions if q["trust"] is not False}
+    asked = {q["number"] for q in questions if author(p, q["comment"]) != OUTSIDER}
+    ready = {n for n, _, _ in r.ready}
     for n, v in sorted(verdicts.items()):
         thread = None if snap.problem else snap.thread(n)
         prs = [x for x in opened if number(x) == n]
         done = [x for x in merged if number(x) == n]
-        who = waiting_for(p, v.state, prs, bool(asked & {n, *(x["number"] for x in prs)}))
+        who = waiting_for(p, snap, v.state, prs, bool(asked & {n, *(x["number"] for x in prs)}))
         title = one_line(thread.get("title"), 50) if thread else "（標題未查完）" if snap.problem or not snap.complete("issues") else "（不在 open 的 Issue）"
-        out.append(f"#{n} {title}｜等：{who}｜{v.reason}" + (progress(thread.get("body")) if thread else ""))
+        out.append(f"#{n} {title}｜等：{who}｜{v.reason}" + (progress(thread.get("body")) if thread else "")
+                   + (f"｜有 {len(prs)} 個 open PR，這行只反映其中一個" if len(prs) > 1 else ""))
         if snap.problem:
             out.append("  PR、必要檢查、留言：未查完")
         else:
@@ -138,6 +163,8 @@ def tickets(p, snap, r, logs, questions: list[dict], now: float) -> tuple[list[s
                 out.append("  PR 沒有" if snap.complete("prs") and snap.complete("merged") else "  PR 未查完")
         real = [w for w in v.worktrees if w.path]
         out += ["  " + tree_line(w) for w in real] or ["  worktree 本機沒有"]
+        if n in ready:  # slots.report 只看 worktree，巡邏會叫人派這張
+            out.append("  本機沒有 worktree，巡邏會把它算成可派，不要重派")
         if s := states.get(n):
             quiet = "，這回合沒有留言" if s.get("state") == "stopped" and not s.get("commented") else ""
             out.append(f"  工程師 session {str(s.get('session_id'))[:8]} {s.get('state')}（{when(p, s.get('at'))}{quiet}）"
@@ -176,6 +203,8 @@ def read_closed(p, path: str | None, now: float) -> tuple[list[dict], str]:
     if not isinstance(rows, list) or not all(isinstance(t, dict) and isinstance(t.get("number"), int) and isinstance(t.get("body"), str)
                                              and str(t.get("state")).upper() == "CLOSED" for t in rows):
         return [], "--closed 不是下面那個命令的輸出"
+    if any(str(t.get("url")).lower() != f"https://github.com/{p['github_repo']}/issues/{t['number']}".lower() for t in rows):
+        return [], f"--closed 有不是 {p['github_repo']} 的單"
     if age := snapshot.Snapshot({"fetched_at": iso(at)}, now, p["snapshot_max_age_minutes"]).problem:
         return rows, age.replace("快照", "清單", 1)
     return rows, f"清單到了上限 {CLOSED_LIMIT} 張，更早的沒讀到" if len(rows) >= CLOSED_LIMIT else ""
@@ -230,9 +259,20 @@ def governance(p, snap) -> list[str]:
     return out + latest(p, t["comments"])
 
 
-def queue(p, snap, q) -> tuple[list[str], list[str]]:
-    """(未處理的事件, 未查完的原因)。只讀佇列，不列成「看過」，也不動游標。"""
-    out = [f"{events.LABEL[e.get('tier', events.NOW)]} [{e['seq']}] {e['ref']} {one_line(e['summary'], 80)} {e.get('url') or ''}".rstrip() for e in q.pending()]
+def queue(p, snap, q, source: dict[str, dict]) -> tuple[list[str], list[str]]:
+    """(未處理的事件, 未查完的原因)。急件與立即逐個列，其餘只給數量。只讀佇列，不列成「看過」，也不動游標。
+    佇列沒有記作者身分，留言事件用連結對回快照的留言。"""
+    out, later = [], 0
+    for e in q.pending():
+        tier, text = e.get("tier", events.NOW), e["summary"]
+        if tier == events.BATCH:
+            later += 1
+            continue
+        if e["kind"] == "comment" and not text.startswith(OUTSIDER):
+            text = author(p, source.get(e.get("url"))) + text
+        out.append(f"{events.LABEL[tier]} [{e['seq']}] {e['ref']} {one_line(text, 80)} {e.get('url') or ''}".rstrip())
+    if later:
+        out.append(f"{'另有 ' if out else ''}{events.LABEL[events.BATCH]}的 {later} 個，用 devflow.py events list 看")
     notes = [f"未查完：事件檔有 {len(q.bad)} 列讀不懂"] if q.bad else []
     seen = epoch(q.state.get("snapshot_at"))
     if seen is None:
@@ -245,11 +285,14 @@ def queue(p, snap, q) -> tuple[list[str], list[str]]:
 def page(p, snap, r, book, q, logs, now: float, asked, promised, unsynced, closed) -> list[str]:
     """整頁。前面是要處理的，後面是各張單。asked、promised、unsynced 是巡邏已算好的 (列, 未查完的原因)。"""
     lost = [f"未查完：{snap.problem}。GitHub 上的提問、PR、留言、治理單都沒有判定"] if snap.problem else []
-    source = {} if snap.problem else {c.get("url") or "": c for k in ("issues", "prs") for t in snap.rows(k) for c in t["comments"]}
-    questions = [{**x, "comment": source[x["url"]], "trust": talk.trusted(p, source[x["url"]])} for x in asked[0]]
+    threads = [] if snap.problem else [*snap.doc.get("threads", []), *(t for k in ("merged", "issues", "prs") for t in snap.rows(k))]
+    source = {c["url"]: c for t in threads for c in t["comments"] if c.get("url")}
+    questions = [{**x, "comment": source.get(x["url"]) or {"url": x["url"], "createdAt": x["at"], "body": p.text("question")}} for x in asked[0]]
+    unknown = {c["url"] for c in source.values() if author(p, c) == UNKNOWN}
+    missed = [UNKNOWN + x if x.rsplit(" ", 1)[-1] in unknown else x for x in unsynced[0]]
     work, listed, n1 = tickets(p, snap, r, logs, questions, now)
     late, n2 = left_open(p, snap, book, closed, now)
-    todo, n3 = queue(p, snap, q)
+    todo, n3 = queue(p, snap, q, source)
     known = commitments.closed_numbers(snap)
     blind = sum(any(book.holds(x, known) is None for x in c.get("after", [])) for c in book.open)
     n4 = [f"未查完：{blind} 則承諾的 --after"] if blind else []
@@ -257,24 +300,24 @@ def page(p, snap, r, book, q, logs, now: float, asked, promised, unsynced, close
                                     and t["number"] != p["governance_issue"]]
     lost += asked[1] + promised[1] + unsynced[1] + [f"未查完：{x}" for x in r.notes if x != snap.problem] + n1 + n2 + n3 + n4
 
-    def part(title: str, rows: list[str], unread: bool, count: bool = True) -> list[str]:
-        head = f"## {title}" + (f" {len(rows)} 則" if count and rows else "")
+    def part(title: str, rows: list[str], unread: bool, count: int | None = None) -> list[str]:
+        head = f"## {title}" + (f" {count} 則" if count else "")
         return [head, *(rows or ["未查完" if unread else "沒有"])]
 
     stamp = "" if snap.at is None else f"快照 {when(p, snap.doc.get('fetched_at'))}；"
     blank = bool(snap.problem)
     out = [f"# 現況頁（{stamp}只是索引，對某張單動作前先讀它的原文）"]
     out += ["## 未查完", *dict.fromkeys(x.removeprefix("未查完：") for x in lost)] if lost else []
-    out += part("未回覆的提問", [f"#{x['number']} {said(p, x['comment'])}" for x in questions], blank or bool(asked[1]))
-    out += part("未兌現的承諾", commitments.listing(p, book, now, known), False)
-    out += part("沒登記的承諾", promised[0], blank or bool(promised[1]))
-    out += part("未處理的事件", todo, bool(n3))
+    out += part("未回覆的提問", [f"#{x['number']} {said(p, x['comment'])}" for x in questions], blank or bool(asked[1]), len(questions))
+    out += part("未兌現的承諾", commitments.listing(p, book, now, known), False, len(book.open))
+    out += part("沒登記的承諾", promised[0], blank or bool(promised[1]), len(promised[0]))
+    out += part("進行中的單", work, not snap.complete("prs"))
+    out += part("未處理的事件", todo, bool(n3), len(q.pending()))
     if gov := p["governance_issue"]:
-        out += part(f"治理單 #{gov}", unsynced[0] + governance(p, snap), blank or bool(unsynced[1]), False)
-    out += part("進行中的單", work, not snap.complete("prs"), False)
-    out += part("已關但 AC 沒收齊的單", late, bool(n2), False)
+        out += part(f"治理單 #{gov}", missed + governance(p, snap), blank or bool(unsynced[1]))
+    out += part("已關但 AC 沒收齊的單", late, bool(n2))
     out += ["## 還沒開始的單", slots.lines(p, r)[0]]
-    out += [f"可派 #{n} {one_line(t, 50)}" for n, t, _ in r.ready]
-    out += [f"有依賴 #{n} {one_line(t, 50)}，等 {'、'.join(w)}" for n, t, w in r.waiting]
+    out += [f"可派 #{n} {one_line(t, 50)}" for n, t, _ in r.ready if n not in listed]
+    out += [f"有依賴 #{n} {one_line(t, 50)}，等 {'、'.join(w)}" for n, t, w in r.waiting if n not in listed]
     out += [f"其他 open 的單：{'、'.join(f'#{n}' for n in sorted(rest))}"] if rest else []
-    return out
+    return [plain(x) for x in out]
