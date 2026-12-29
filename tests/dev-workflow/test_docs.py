@@ -117,6 +117,12 @@ class Docs(unittest.TestCase):
                 for w in words:
                     self.assertIn(w, item, name)
 
+    def test_an_unsent_draft_is_not_the_users_decision(self):
+        text = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8")
+        step = next(x for x in text.split("## 換手\n")[1].splitlines() if x.startswith("3. "))
+        for words in ("沒送出的文字", "不當成使用者的決定或同意", "先向使用者確認"):
+            self.assertIn(words, step)
+
     def test_the_resume_commands_carry_the_launch_options(self):
         """接回的命令要和 agents.* 的啟動參數一樣，只多了接回哪個 session。"""
         data = json.loads((SKILL / "assets" / "workflow.default.json").read_text(encoding="utf-8"))

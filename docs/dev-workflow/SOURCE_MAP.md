@@ -145,6 +145,7 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 獨立審查的 session | stock-lab 的 `turn_hook.cjs` 只看 branch。這裡 `review-launch` 印的命令帶 `DEVFLOW_ROLE=reviewer`，不要求留言、不記成工程師；其他攔截照舊 |
 | 已結案的單 | 結案成功又沒有 worktree 時，舊 session 的狀態不再成為事件 |
 | 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
+| 舊輸入框沒送出的文字 | stock-lab 查到它可能是介面的建議字（[8011593394](https://github.com/YiCheng0608/stock-lab/issues/1836#issuecomment-8011593394)）。這裡要先向使用者確認，才能當成交代 |
 | 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
 | 沒有 Orca | stock-lab 一定有。`dispatch.backend` 是 `git` 時改印在哪裡啟動、貼上什麼，畫面由貼的人看 |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
