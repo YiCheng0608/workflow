@@ -33,7 +33,9 @@
 | `dispatch.provider`、`dispatch.backend` | 用哪個供應者；`orca` 印 orca 命令，`git` 印在哪裡啟動、貼上什麼 |
 | `dispatch.host_min_gb`、`remote_must_be_fresh_minutes`、`launch_env` | 磁碟下限、多久內要 fetch 過、工程師的環境變數 |
 | `coordinator.*` | 心跳、換手門檻 |
-| `monitor.*` | 喚醒與逾時分鐘 |
+| `monitor.batch_minutes`、`wake_retry_minutes`、`stale_minutes` | 不急的事件最久等幾分鐘才喚醒；沒送成或結果不明時隔幾分鐘再送（急件沒送成時每一輪都再看一次畫面）；事件放幾分鐘沒有統籌處理就請使用者開統籌 |
+| `monitor.engineer_waiting_minutes`、`prompt_blocked_minutes` | 工程師回合結束沒留言、停在確認框，各過幾分鐘成為事件 |
+| `monitor.round_seconds` | `D events run` 一輪的總時限，預設 180、至少 90；其中 75 秒留給讀畫面、送字與記錄，其餘給抓快照（最多 120） |
 
 ## 審查
 
@@ -71,4 +73,4 @@
 
 `research.*`：開關、label、同時張數、清單單、停手輪數、每輪上限、門檻（`base_alpha`、`correction_after`、`base_t`）、最少天數、同義詞 `synonyms`（概念 → 說法；概念名稱本身也要列進說法才會比）、影響「沒有可開的項目」的輸入檔 `inputs`、結論不能用的說法 `strong_words`。重開條件逐題寫在索引的 `reopen`。
 
-`text.*`：留言前綴、標題、Issue 與 PR 的欄位名稱、等待字樣、terminal 短訊、確認框字樣。`wait_patterns`、`wait_next_patterns` 是會擋派工的等待字樣；`strict_wait_patterns`、`strict_wait_next_patterns` 是較寬的一組，預設只用來提醒，`strict` 開啟才擋；`wait_reason_blank` 是模板裡沒填的等待理由。`board_todo`、`board_doing`、`board_merging`、`board_done` 是看板的狀態名稱，要和看板上的選項一樣；`project_number` 是 0 時不用，誰在什麼時候設「待整合」見[開 PR](delivery.md#開-pr)。換語言時和 `templates_dir` 一起改；命令列訊息與 `AC-<n>` 編號固定。
+`text.*`：留言前綴、標題、Issue 與 PR 的欄位名稱、等待字樣、terminal 短訊、確認框字樣。`wait_patterns`、`wait_next_patterns` 是會擋派工的等待字樣；`strict_wait_patterns`、`strict_wait_next_patterns` 是較寬的一組，預設只用來提醒，`strict` 開啟才擋；`wait_reason_blank` 是模板裡沒填的等待理由。`board_todo`、`board_doing`、`board_merging`、`board_done` 是看板的狀態名稱，要和看板上的選項一樣；`project_number` 是 0 時不用，誰在什麼時候設「待整合」見[開 PR](delivery.md#開-pr)。`wake_notice` 只能用 `{count}` 這個佔位符，有別的時不送也不記喚醒，exit 2。換語言時和 `templates_dir` 一起改；命令列訊息與 `AC-<n>` 編號固定。

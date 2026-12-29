@@ -30,11 +30,13 @@
 | 命令 | 連網 | 做什麼 |
 | --- | --- | --- |
 | `D snapshot fetch` | 會 | 同時跑 `D snapshot commands` 列的每個唯讀 `gh` 查詢並匯入；用 `gh` 既有的登入，不寫入 GitHub，不讀也不存權杖 |
+| `D events run` | 會 | 跑完一輪：先做和 `D snapshot fetch` 一樣的事，再記事件、需要時叫醒統籌，見[定時跑一輪](platforms.md#定時跑一輪) |
 | `D snapshot commands` | 不會 | 印出那份 `gh` 命令 |
 | `D snapshot import …` | 不會 | 匯入那些命令的輸出檔 |
 
 - 有網路時用 `D snapshot fetch`。先用 `gh auth status` 確認已登入；有設看板時，登入要有讀 Projects 的權限。
 - 任何一個查詢失敗、沒登入、輸出不是 JSON，或整批超過 `--timeout`（預設 120 秒）：exit 2、印原因，原有的快照不變。
+- 印「鎖一直被占用」時，多半是前一個 `D snapshot fetch` 被強制結束；最多 60 秒後自動收回，稍後再跑一次，不用自己刪。
 - 筆數到查詢上限時照常匯入，標「未查完」。
 - 開始抓之後，別的命令已寫入更新的快照時，保留較新的那份並印出說明（exit 0）。
 - 快照整份換新，之前用 `--add` 補的單張要重新補。

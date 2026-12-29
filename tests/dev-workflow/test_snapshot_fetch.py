@@ -218,6 +218,45 @@ class Fetch(Base):
                 self.assert_all_stopped()
                 self.assertFalse(self.file.exists())
 
+    # 收子程序的時候又收到訊號：每次 killpg 之前先對自己送一次
+    AGAIN = ("import os, signal, sys; sys.path.insert(0, sys.argv[1]); from devflow import cli; real = os.killpg\n"
+             "def again(*a):\n    os.kill(os.getpid(), signal.SIGTERM)\n    real(*a)\n"
+             "os.killpg = again; sys.exit(cli.main(['snapshot', 'fetch']))")
+
+    def test_another_signal_while_ending_the_queries_leaves_none(self):
+        child = self.box / "gh.log.child"
+        for reply in self.replies.values():
+            reply["sleep"] = 60
+        self.replies["issue view"]["child"] = True
+        for name, broken in (("中止時", False), ("查詢失敗時", True)):
+            with self.subTest(name):
+                child.unlink(missing_ok=True)
+                self.log.unlink(missing_ok=True)
+                self.replies["issue list"] = {"sleep": 3 if broken else 60, "exit": 1, "err": "壞了"}
+                proc = subprocess.Popen([sys.executable, "-B", "-c", self.AGAIN, str(SKILL / "scripts")], cwd=self.root, env={**self.env, **self.fenv()},
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.addCleanup(proc.wait)
+                self.addCleanup(proc.kill)
+                self.wait_for(lambda: child.exists() and child.read_text() and len(self.calls()) == len(self.replies))
+                if not broken:
+                    proc.send_signal(signal.SIGTERM)
+                self.assertEqual(proc.wait(20), 128 + signal.SIGTERM)
+                self.assert_all_stopped()
+
+    def test_a_lock_left_by_a_killed_fetch_says_it_heals_itself(self):
+        self.snap()
+        before = self.file.read_bytes()
+        lock = self.logs / ".snapshot.lock"
+        lock.touch()
+        self.fetch(code=2)
+        for words in ("60 秒後自動收回", "稍後再跑一次", "快照沒有更新"):
+            self.assertIn(words, self.err)
+        self.assertEqual(self.file.read_bytes(), before)
+        os.utime(lock, (time.time() - 61,) * 2)
+        self.fetch()
+        self.assertNotEqual(self.file.read_bytes(), before)
+        self.assertFalse(lock.exists())
+
     def test_nohup_still_ignores_a_hangup(self):
         self.replies["issue view"]["sleep"] = 2
         proc = self.start(before=["nohup"])
@@ -389,18 +428,19 @@ class RemoteCI(Base, ReadyPR):
 
 class Manual(Flow):
     def test_the_manual_says_which_command_goes_online(self):
-        self.assertIn("只有snapshotfetch會連網", "".join(self.cli("--help").split()))  # argparse 會折行
+        self.assertIn("只有snapshotfetch與eventsrun會連網", "".join(self.cli("--help").split()))  # argparse 會折行
         skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("只有 `D snapshot fetch` 會連網", skill)
+        self.assertIn("只有 `D snapshot fetch` 與 `D events run` 會連網", skill)
+        self.assertIn("工具不會自己啟動排程", skill)
         self.assertNotIn("工具不連網", skill)
         part = (SKILL / "references" / "setup.md").read_text(encoding="utf-8").split("## 更新 GitHub 快照\n")[1].split("\n## ")[0]
         online = {r.split("|")[1].strip(): r.split("|")[2].strip() for r in part.splitlines() if r.startswith("| `D ")}
-        self.assertEqual(online, {"`D snapshot fetch`": "會", "`D snapshot commands`": "不會", "`D snapshot import …`": "不會"})
+        self.assertEqual(online, {"`D snapshot fetch`": "會", "`D events run`": "會", "`D snapshot commands`": "不會", "`D snapshot import …`": "不會"})
         self.assertIn("沒有網路時", part)
         coordinator = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8").split("## 每一輪\n")[1].split("\n## ")[0]
         readme = (SKILL.parents[2] / "README.md").read_text(encoding="utf-8").split("## 哪個命令會連網\n")[1].split("\n## ")[0]
         for text in (coordinator, readme):
-            for words in ("`D snapshot fetch`", "其他.*命令都離線", "沒有網路時", "#更新-github-快照"):
+            for words in ("`D snapshot fetch`", "`D events run`", "其他.*命令都離線", "沒有網路時", "#更新-github-快照"):
                 self.assertRegex(text, words)
 
     def test_no_other_module_runs_gh(self):

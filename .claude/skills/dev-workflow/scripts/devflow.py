@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dev-workflow 的命令列入口。只用標準庫；只有 snapshot fetch 會連網；用法見 `devflow.py --help`。"""
+"""dev-workflow 的命令列入口。只用標準庫；只有 snapshot fetch 與 events run 會連網；用法見 `devflow.py --help`。"""
 
 import sys
 from pathlib import Path

@@ -143,7 +143,13 @@ Codex 預設的沙箱寫不進 `.git` 與家目錄，也沒有網路，commit、
 
 ## 哪個命令會連網
 
-只有 `D snapshot fetch` 會：它用 `gh` 既有的登入跑唯讀查詢，更新本機的 GitHub 快照，不寫入 GitHub，也不讀或存權杖。其他命令都離線，合併、留言這類寫入只印出命令。沒有網路時（例如 Codex 的沙箱）改用手動匯入，做法見[手冊](.claude/skills/dev-workflow/references/setup.md#更新-github-快照)。
+只有 `D snapshot fetch` 與 `D events run` 會：用 `gh` 既有的登入跑唯讀查詢，更新本機的 GitHub 快照，不寫入 GitHub，也不讀或存權杖。其他命令都離線，合併、留言這類寫入只印出命令。沒有網路時（例如 Codex 的沙箱）改用手動匯入，做法見[手冊](.claude/skills/dev-workflow/references/setup.md#更新-github-快照)。
+
+## 選用：你不在時叫醒統籌
+
+`D events run` 跑完一輪就結束：抓快照、記下新的提問、CI 結果與到期的承諾，有事就在統籌的 terminal 送一行固定短訊（要有 Orca；沒有時只印要通知的內容）。
+
+工具不會自己啟動，也不會替你安裝排程。要定時跑，由你照[手冊](.claude/skills/dev-workflow/references/platforms.md#定時跑一輪)的 macOS 或 Linux 範例自己設；設了之後會定時連 GitHub，手冊也寫了怎麼確認與停用。
 
 ## 選用：PR 內容檢查
 

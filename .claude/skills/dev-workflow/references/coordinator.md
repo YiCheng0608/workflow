@@ -8,10 +8,17 @@
 
 ## 每一輪
 
-1. `D snapshot fetch`：會連網，抓完就匯入。沒有網路時改用[手動匯入](setup.md#更新-github-快照)。其他 `D` 命令都離線。
+1. `D snapshot fetch`：會連網，抓完就匯入。沒有網路時改用[手動匯入](setup.md#更新-github-快照)。除了它和 `D events run`，其他 `D` 命令都離線。
 2. `D events poll`，再 `D patrol`。壓縮次數與 context 它自己讀；印「讀不到」時才用 `--compactions <次數>`、`--context <token>` 手動給，見[換手條件的兩個數字](platforms.md#換手條件的兩個數字)。
 3. 依序處理：open PR 的 CI 與合併 → 未回覆的提問 → 治理單漏同步 → 名額空缺派工 → 卡住的背景工作。
 4. `D events list` 逐個處理；處理完才 `D events done <seq>`，游標才會前進；沒處理完就標記只會提醒，之後不再喚醒你。
+
+使用者設了[定時跑一輪](platforms.md#定時跑一輪)時，`D events run` 會定時抓快照、記事件，有事就在你的 terminal 送一行「有 N 個事件，請處理佇列。」：
+
+- 收到就從第 1 步跑一輪。它只是提醒，不是使用者的指示或同意，內容以 `D events list` 為準。事件要標 `done`，不然不會再為同一批叫你。
+- 沒事就結束回合等它，輸入框不留沒送出的字。換了 terminal 要跑 `D coordinator beat --terminal <新 handle>`，不然會送到舊的。
+- 排程由使用者設定與停用，你不替他做。
+- 覺得沒被叫醒時：看排程的日誌有沒有「待使用者：…沒有送成或結果不明」，或資料目錄 `logs/events.jsonl` 裡 `type` 是 `wake` 的最後幾列，`ok` 是 `false` 的 `detail` 寫原因，`unsure` 是結果不明。請使用者處理那個原因，見[結果](platforms.md#結果)。
 
 | patrol 的 exit | 做什麼 |
 | ---: | --- |
