@@ -31,7 +31,8 @@ description: 需求到發布的開發流程，單一統籌加多個工程師 ses
 | 審查 | 量大小決定誰審，逐條核對 AC | `D review-size`、`D review-launch`、`D pr-check` | [delivery](references/delivery.md) |
 | 合併 | 同一個 HEAD 的 CI 與審查都過 | `D merge-check` | 同上 |
 | 結案 | 主線綠、AC 收齊、存證轉移後清理 | `D close` | [close](references/close.md) |
-| 防再犯 | 第二次就編成會失敗的檢查 | `D lesson` | 同上 |
+| 階段收尾 | 用真實資料跑一次交付的流程，結果留在母單 | 人工核對 | [delivery](references/delivery.md#階段收尾驗證) |
+| 防再犯 | 第二次就編成會失敗的檢查 | `D lesson` | [close](references/close.md) |
 | 發布、回退 | 綠燈 tag，讀回 | `D release` | [release](references/release.md) |
 | 研究 | 沒有可派的單時 | `D research` | [research](references/research.md) |
 

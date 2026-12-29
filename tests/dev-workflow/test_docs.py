@@ -134,13 +134,22 @@ class Docs(unittest.TestCase):
     def test_a_stage_ends_with_a_check_on_real_data(self):
         part = self.section("references/delivery.md", "階段收尾驗證")
         when, *steps = [x for x in part.splitlines() if x]
-        for words in ("統籌", "階段收尾", "約 3 個 PR"):
+        for words in ("統籌", "每個階段收尾，或每合併約 3 個 PR 做一次"):
             self.assertIn(words, when)
         for step, needed in zip(steps, (("最新的目標分支",), ("真實資料", "唯讀副本", "不用 fixture"), ("留言", "母單", "資料日期"),
                                         ("同一個 PR 要加一條檢查", "修之前的程式會失敗", "CI 抓到的 bug 也一樣"))):
             for words in needed:
                 self.assertIn(words, step)
         self.assertEqual(len(steps), 4)
+        look = next(x for x in self.section("assets/templates/review-task.md", "要看的").splitlines() if x.startswith("2. "))
+        self.assertIn("修 bug 的 PR 有一條在修之前會失敗的檢查，沒有就列必修", look)
+        row = next(x for x in self.section("SKILL.md", "流程").splitlines() if x.startswith("| 階段收尾 |"))
+        self.assertIn("(references/delivery.md#階段收尾驗證)", row)
+
+    def test_the_manual_says_who_sets_the_board_and_for_which_issue(self):
+        part = self.section("references/delivery.md", "開 PR")
+        for words in ("由開 PR 的工程師", "`text.board_merging`", "只印本文 `Closes` 的單", "沒有看板就沒有這一步"):
+            self.assertIn(words, part)
 
     def test_the_document_rules_have_one_home(self):
         part = self.section("references/delivery.md", "文件原則")
