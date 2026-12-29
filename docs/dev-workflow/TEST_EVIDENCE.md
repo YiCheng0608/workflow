@@ -4,10 +4,10 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 295 項 |
+| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 387 項 |
 | 同上（3.9.6），macOS | 282 項通過（`e908273`）；之後在本機只跑改到的測試檔，全套看 CI |
 | `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過（1.1.0） |
-| `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
+| `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 126 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 通過，沒有跳過的項目；1.1.0 的執行見 [PR #4](https://github.com/YiCheng0608/workflow/pull/4)，1.0.0 見[實際接通](#實際接通) |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
 | 拿掉或改掉一條關卡、提醒再跑對應測試，共 101 條 | 都變紅；在收進這個 repo 之前跑的，之後新增的測試不在內 |
@@ -40,6 +40,7 @@
 | repo 只有這個 Skill，沒有已移除功能的殘留 | `test_docs.OnlyThisSkill` |
 | 真的跑 `install.sh` 與 `install` 之後，印出的 Codex 與 Claude hook 命令執行得到、擋得住；沒安裝就不印 | `HookConfig` |
 | 寫不進去的 `.git`、資料目錄：`preflight` 與 `doctor` 指出位置，`dispatch` 先拒絕、什麼都不建，訊息不是 traceback；Codex 最少的 `--add-dir` 不含家目錄；審查 session 不當成工程師但照樣攔截；已結案的單沒有 session 事件；`git` backend 不印 orca 命令、`orca` 照舊 | `test_access` |
+| 定時跑一輪：抓快照、記事件、讀畫面、送短訊、不重送；信任框、草稿、忙碌、逾時、結果不明都不送或不重送；同時兩輪、整輪時限、讀不到 GitHub；沒有 Orca 時只印內容；排程範例的語法 | `test_monitor` |
 | 發布、回退、授權、研究、hook | `test_operations` |
 | 手冊的命令、連結、設定鍵、模板都能用 | `test_docs` |
 
@@ -137,6 +138,20 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 | GitHub Actions 的 `required`、`pr` | [CI](https://github.com/YiCheng0608/workflow/actions/runs/52134759535) 綠；[缺欄位](https://github.com/YiCheng0608/workflow/actions/runs/52134797313) 紅、[補回](https://github.com/YiCheng0608/workflow/actions/runs/52134853974) 綠；[缺 label](https://github.com/YiCheng0608/workflow/actions/runs/52133704610) 紅 |
 | 真實 PR 的 `merge-check` | 沒有審查、審查有必修、CI 沒跑完、本文缺欄位、快照過期都拒絕。審查對不上 HEAD：真實快照的本機副本加一則舊 HEAD 的審查後拒絕，沒有貼上 GitHub |
 
+### 叫醒統籌
+
+2026-12-29，macOS、Orca 1.4.323、Claude Code 2.1.358 的互動畫面，手動執行 `65324bb` 的 `events run`。Orca 的讀畫面與送字是真的；專案、資料目錄與代理的 `HOME` 是暫存的，`gh` 是替身，**模型是本機的假 API**，沒有用任何帳戶。
+
+| 畫面 | 結果 |
+| --- | --- |
+| 真的信任確認框 | exit 3，沒有送字，記成失敗 |
+| 輸入框有沒送出的草稿 | exit 3，沒有送字，草稿還在 |
+| 清掉草稿、可以輸入 | 送出「有 2 個事件，請處理佇列。」，代理收到並開始一個回合；提問的內容沒有出現在代理送出的請求裡 |
+| 再跑一輪 | 「還沒通知 0」，沒有重送 |
+| 連不上 Orca | exit 3，`runtime_unavailable`，記成失敗 |
+
+沒有測：由排程啟動、真實模型收到短訊後處理佇列、真的 GitHub、統籌是 Codex 的畫面、Linux 與 Windows 上的 Orca、介面的建議字（沒能重現）。
+
 合併之後的階段沒有對真實 PR 做，改在隔離的暫存專案跑：真實 git、bare 遠端，CI 結論由在該 commit 執行檢查得出，GitHub 的回應用本機 JSON 代替，`simulate.py` 可以重跑。涵蓋：外人冒充審查、第一個加入 CI 的 PR、審查與證據過期、合併、主線變紅、修復、update-branch、存證、結案清理、防再犯、發布、部署命令、讀回、回退、換手。
 
 ## 沒有接通
@@ -145,7 +160,8 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 - 本人授權只驗了拒絕；同意要由使用者在互動終端機輸入。
 - Codex 核可 hook 之後的攔截只用模擬模型驗過，沒有用真實模型驗過；只測過 0.180.0。Linux 只有 CI 跑過測試；Windows 沒有實測。
 - 主線規則（必要檢查、禁止強推）要由使用者在 GitHub 設。
-- 沒有正式部署、沒有常駐輪詢：事件要由統籌或另外的排程定期匯入快照並跑 `events poll`。
+- 沒有正式部署。
+- `events run` 沒有由真的排程啟動過：launchd、systemd 與 cron 的範例只做語法檢查，沒有安裝或載入。
 
 ## 已知限制
 
