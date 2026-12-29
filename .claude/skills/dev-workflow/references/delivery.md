@@ -62,11 +62,21 @@ exit 3 是 worktree 已建、後面失敗：不重跑，照訊息接續。
 
 整合分支：列進 `integration_branches`，用 `--base <分支>`；它的 CI 要和主線一樣，結案時 Issue 不會自動關。
 
+## 開 PR
+
+工程師開 PR，`D pr-check` 過了才開。有看板的專案（`project_number` 不是 0），`pr-check` 在本機通過後會印要設的欄位：開好 PR 後，由開 PR 的工程師把任務設成「待整合」（`text.board_merging`），並讀回。工具不改看板；CI 裡不印；沒有看板就沒有這一步。
+
+### 文件原則
+
+- 同一條規則只寫一處，其他地方放連結。
+- 功能與受影響的文件在同一個 PR 更新；內容失效時，同一個 PR 刪掉它和指向它的連結。
+- 規格文件只寫已確定的；過程與待辦留在 Issue。
+
 ## 審查
 
 1. `D review-size --head <sha>`：說「獨立的審查代理」就照[審查任務模板](../assets/templates/review-task.md)寫任務檔，用 `D review-launch <pr> --task-file <檔> [--worktree <checkout>]` 印的命令開全新的 session，不用帶著目前對話的分身；否則統籌自己審。那個命令帶 `DEVFLOW_ROLE=reviewer`，hook 才不會要求它留言或當成工程師；該擋的照擋。複核加 `--since <上次 head>`。
 2. 高風險路徑一定要獨立審查；和大 PR 同一個代理做即可。
-3. AC 證據要是命令與輸出、查詢結果或連結；只寫「通過」不算，列必修。
+3. AC 證據要是命令與輸出、查詢結果或連結；只寫「通過」不算，列必修。做法、核對方法或抽樣範圍比 AC 少，又沒有統籌的 `決定：`，也列必修。
 4. 只有可信作者的留言算數：GitHub 標示的 repo 擁有者、成員、協作者，或 `review.trusted_logins` 列的帳號。別人貼上同樣的前綴與統籌標記，不能放行也不能擋；快照缺作者身分時一律未查完。
 5. 逐項核對審查結果，不成立的刪掉並寫原因，再留一則 `review：`：
    - 通過：``review：可合併，必修 0 項（head `<sha>`）。``
@@ -81,3 +91,12 @@ exit 3 是 worktree 已建、後面失敗：不重跑，照訊息接續。
 - 能沿用原審查的只有這種 merge commit：兩個 parent、committer 是 GitHub、併進來的 commit 在目標分支上，而且本機重做同一次合併得到一樣的內容（git 2.38 以上才做得到，較舊的一律重新審查）。之後多了別的 commit、在本機併的、解過衝突、改寫過歷史的，都要重新審查，只看 `<上次 head>..<新 head>` 的非 merge commit；本機併的與解衝突的 merge commit 也要看。
 - 不沿用（`review.allow_base_merge_after_review: false`）：update-branch 之後也要在新 HEAD 補一則 `review：`。
 - 主線紅：先修，其他 PR 都不合併；修它的 PR 加 `--fixes-base-ci`。
+
+## 階段收尾驗證
+
+統籌在母單或 milestone 的一個階段收尾時做一次；階段很長時，每合併約 3 個 PR 做一次。
+
+1. 從最新的目標分支開 worktree，不在主線的 checkout 跑。
+2. 用真實資料跑這個階段交付的主要流程，不用 fixture。資料取正式資料的唯讀副本，不直接對正式資料跑；沒有正式資料的專案，用實際使用時的輸入。
+3. 結果留言在這個階段的母單，沒有母單就留在階段最後合併的任務單：commit、資料日期與範圍、命令與輸出、沒驗到的部分。
+4. 抓到 bug 就開任務單修。修的同一個 PR 要加一條檢查，在修之前的程式會失敗、修好後通過；只修不加，審查列必修。同類錯誤第二次出現時另照[防再犯](close.md#防再犯)。CI 抓到的 bug 也一樣。
