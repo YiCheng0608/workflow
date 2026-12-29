@@ -184,6 +184,7 @@
     "no_topic": "沒有可開的項目：",
     "board_todo": "待辦",
     "board_doing": "開發中",
+    "board_merging": "待整合",
     "board_done": "完成",
     "task_title": "[任務]",
     "dispatch_notice": "請讀取任務檔 {task_file}（UTF-8），依其內容開工；開工留言回貼任務檔裡的 Issue 連結與 AC 數。",

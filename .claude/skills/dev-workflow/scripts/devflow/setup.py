@@ -285,7 +285,7 @@ def _hooks(provider: str, scope: str, project: Path | None) -> dict:
     entry = {"hooks": [{"type": "command", "command": f"python3 {where} hook", "timeout": 60}]}
     claude = provider == "claude"
     matcher = "*" if claude else "^(Bash|apply_patch|mcp__.*)$"  # 退役的 session 每個工具都要擋
-    events = ["UserPromptSubmit", "Stop", "SessionEnd"] + (["StopFailure", "Notification"] if claude else [])
+    events = ["UserPromptSubmit", "Stop", "SessionEnd"] + (["StopFailure", "Notification", "PostCompact"] if claude else [])
     return {"PreToolUse": [{"matcher": matcher, **entry}], **{e: [entry] for e in events}}
 
 

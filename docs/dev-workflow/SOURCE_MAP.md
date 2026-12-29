@@ -12,6 +12,7 @@
 | 並行 3 個、占不占名額、依賴 | `tools/ops/slots.py`、`docs/COORDINATOR.md` | `patrol`、`dispatch`；`slots.py` | 提醒 |
 | 共用檔案先協調 | `docs/WORKFLOW.md`「任務流程」3 | 白名單與實際改動比對；`dispatch.py` | 提醒 |
 | 唯一統籌、心跳、換手、退役 | `docs/COORDINATOR.md`、`tools/ops/take_over.sh`、`coordinator_lib.sh` | `coordinator …`；`coordinator.py` | 命令、hook |
+| 換手條件自動偵測 | `tools/ops/compact_hook.sh`、`tools/ops/session_cost.py`、`docs/ops/COORDINATOR_REFERENCE.md`「換手偵測」（`d1d72102`） | `patrol`、`coordinator beat`；`coordinator.py`、`guard.py`（`PostCompact`） | 提醒（exit 10） |
 | 換手空窗 | `docs/ops/COORDINATOR_REFERENCE.md`「執行換手」（`d1d72102`） | [coordinator](../../.claude/skills/dev-workflow/references/coordinator.md)「換手空窗」 | 只寫在手冊；舊統籌的統籌寫入由命令擋 |
 | 接回統籌與工程師 session | 同上「resume 統籌」「工程師 terminal 與 resume」、`docs/ops/AGENT_PROVIDERS.md`（`d1d72102`） | 同上「接回 session」 | 只寫在手冊；退役的 session 由命令、hook 擋 |
 | 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
@@ -21,6 +22,10 @@
 | 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
 | 回合結束要留言 | `tools/ops/turn_hook.cjs` | `hook`；`guard.py` | hook（提醒一次） |
 | PR 規則 a～g | `tools/ci/checks.py`（`pr_errors`） | `pr-check`；`review.py` | 命令、CI |
+| AC 不自行降低 | `AGENTS.md`「AC 不自行降低」、`docs/WORKFLOW.md`「失敗處理」（`d1d72102`） | `engineer.md`；[審查任務模板](../../.claude/skills/dev-workflow/assets/templates/review-task.md)與 `delivery.md`「審查」核對 | 只寫在手冊 |
+| 階段收尾用真實資料驗證；抓到 bug 時同一個 PR 加會先失敗的檢查 | `docs/WORKFLOW.md`「任務流程」、`docs/ops/WORKFLOW_REFERENCE.md`「gate 收尾」（`d1d72102`） | [delivery](../../.claude/skills/dev-workflow/references/delivery.md)「階段收尾驗證」 | 只寫在手冊 |
+| 開 PR 後看板設「待整合」 | `docs/WORKFLOW.md`「欄位與唯一來源」、「任務流程」5（`d1d72102`） | `text.board_merging`；`pr-check` 在本機印步驟；`review.py` | 只印步驟，不改看板 |
+| 文件原則：同一規則只寫一處、功能與文件同一個 PR、規格只寫確定的 | `AGENTS.md`「文件」（`d1d72102`） | `delivery.md`「文件原則」 | 只寫在手冊 |
 | 大 PR 門檻、審查留言、獨立審查 | `docs/WORKFLOW.md`「Review 與合併」、`docs/templates/review-task.md` | `review-size`、`merge-check`；`review.py` | 命令 |
 | 審查後只有 update-branch 併入目標分支時沿用原審查 | 見[沿用審查的例外](#沿用審查的例外) | `merge-check`；`review.py`（`covers`）、`slots.py`（`only_base_merges`） | 命令 |
 | 只用 merge commit、必要檢查綠、主線紅先修 | 同上 | `merge-check`；`review.py`、`guard.py` | 命令、hook |
@@ -32,6 +37,18 @@
 | 強推、stash、clean、刪資料、compose、`.env`、管理 checkout、記憶目錄 | `tools/ops/agent_guard.cjs`、`stock_lab_guard.cjs`、`docs/GUARDRAILS.md` | `hook`；`guard.py`、`shell.py`、`remote.py`、`envfiles.py` | hook |
 
 環境值（時段、路徑、資源、job 名稱）都在 `assets/profiles/stock-lab.json`，預設是空的。
+
+## 交付規則的實際事件
+
+上表寫的是規則來源。下面是在 stock-lab 的紀錄裡查到的實際情形；沒有找到的，不當成發生過的事故。
+
+| 規則 | 實際事件 |
+| --- | --- |
+| AC 不自行降低 | 有。`stock-lab PR #1473` 把 AC 要的「人工逐列核對」改成每家抽 3 列，審查列為必修；統籌決定 AC 不改，改抽能逐列全核的公司 |
+| 階段收尾驗證 | 有做，但沒有照「約 3 個 PR」的頻率：`stock-lab #1818` 一次涵蓋 63 個前後端 PR，`stock-lab #1886` 涵蓋 10 個 |
+| 開 PR 後設「待整合」 | 沒有找到事故，只有規則 |
+| 文件原則 | 沒有找到事故，只有規則 |
+| 換手條件自動偵測 | 有三次。`stock-lab #534`：換手提示被濾掉，壓縮 6 次才換手（門檻 2 次），之後以離開碼表示；`stock-lab #811`：子代理的壓縮算進統籌，實際 1 次算成 2 次而提早換手；`stock-lab #958`：context 門檻 450,000 高於約 367,000 的自動壓縮點，從未觸發，改成 320,000 |
 
 ## 統籌追加的要求
 
@@ -144,6 +161,8 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 寫入權限 | stock-lab 沒有查。這裡 `preflight` 與 `doctor` 試寫流程要用的位置；`dispatch` 與 `close --apply` 寫不進去就先拒絕，不會做到一半 |
 | 獨立審查的 session | stock-lab 的 `turn_hook.cjs` 只看 branch。這裡 `review-launch` 印的命令帶 `DEVFLOW_ROLE=reviewer`，不要求留言、不記成工程師；其他攔截照舊 |
 | 已結案的單 | 結案成功又沒有 worktree 時，舊 session 的狀態不再成為事件 |
+| 換手條件的壓縮次數 | stock-lab 以對話紀錄為準，讀不到才用 `PreCompact` hook 的計數，那個計數含子代理。這裡的 hook 用 `PostCompact`、不算子代理、以摘要的雜湊去重，和對話紀錄取大的；對話紀錄的 `compact_boundary` 以 `uuid` 去重 |
+| 換手條件讀不到時 | stock-lab 記連續讀不到 context 的次數，3 次以上加印提醒。這裡每次都印原因並請統籌手動給，不記連續次數 |
 | 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
 | 舊輸入框沒送出的文字 | stock-lab 查到它可能是介面的建議字（[8011593394](https://github.com/YiCheng0608/stock-lab/issues/1836#issuecomment-8011593394)）。這裡要先向使用者確認，才能當成交代 |
 | 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
@@ -152,4 +171,4 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 
 ## 沒有移植
 
-常駐的事件 monitor 與排程看門狗、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。
+常駐的事件 monitor 與排程看門狗、階段收尾的 DB 深度審查與頁面驗證工具、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。

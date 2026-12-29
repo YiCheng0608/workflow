@@ -117,6 +117,58 @@ class Docs(unittest.TestCase):
                 for w in words:
                     self.assertIn(w, item, name)
 
+    def section(self, name, title):
+        text = (SKILL / name).read_text(encoding="utf-8")
+        return re.split(r"\n##+ ", text.split(f"# {title}\n")[1])[0]
+
+    def test_an_engineer_asks_instead_of_lowering_an_ac(self):
+        step = next(x for x in self.section("references/engineer.md", "工程師").splitlines() if "AC 做不到" in x)
+        for words in ("`提問：`", "拆分或延後", "統籌的 `決定：`", "不自行改 Issue 的 AC", "抽樣範圍"):
+            self.assertIn(words, step)
+        look = next(x for x in self.section("assets/templates/review-task.md", "要看的").splitlines() if "AC 沒有被降低" in x)
+        review = next(x for x in self.section("references/delivery.md", "審查").splitlines() if x.startswith("3. "))
+        for text in (look, review):
+            for words in ("核對方法", "抽樣範圍", "`決定：`", "列必修"):
+                self.assertIn(words, text)
+
+    def test_a_stage_ends_with_a_check_on_real_data(self):
+        part = self.section("references/delivery.md", "階段收尾驗證")
+        when, *steps = [x for x in part.splitlines() if x]
+        for words in ("統籌", "每個階段收尾，或每合併約 3 個 PR 做一次"):
+            self.assertIn(words, when)
+        for step, needed in zip(steps, (("最新的目標分支",), ("真實資料", "唯讀副本", "不用 fixture"), ("留言", "母單", "資料日期"),
+                                        ("同一個 PR 要加一條檢查", "修之前的程式會失敗", "CI 抓到的 bug 也一樣"))):
+            for words in needed:
+                self.assertIn(words, step)
+        self.assertEqual(len(steps), 4)
+        look = next(x for x in self.section("assets/templates/review-task.md", "要看的").splitlines() if x.startswith("2. "))
+        self.assertIn("修 bug 的 PR 有一條在修之前會失敗的檢查，沒有就列必修", look)
+        row = next(x for x in self.section("SKILL.md", "流程").splitlines() if x.startswith("| 階段收尾 |"))
+        self.assertIn("(references/delivery.md#階段收尾驗證)", row)
+
+    def test_the_manual_says_who_sets_the_board_and_for_which_issue(self):
+        part = self.section("references/delivery.md", "開 PR")
+        for words in ("由開 PR 的工程師", "`text.board_merging`", "只印本文 `Closes` 的單", "沒有看板就沒有這一步"):
+            self.assertIn(words, part)
+
+    def test_the_document_rules_have_one_home(self):
+        part = self.section("references/delivery.md", "文件原則")
+        for words in ("只寫一處", "同一個 PR 更新", "指向它的連結", "只寫已確定的"):
+            self.assertIn(words, part)
+        for name in ("engineer.md", "config.md"):
+            self.assertIn("(delivery.md#文件原則)", (SKILL / "references" / name).read_text(encoding="utf-8"), name)
+
+    def test_the_source_map_keeps_rules_and_events_apart(self):
+        text = (ROOT / "docs" / "dev-workflow" / "SOURCE_MAP.md").read_text(encoding="utf-8")
+        rules = text.split("## stock-lab 規則\n")[1].split("\n## ")[0]
+        for words in ("AC 不自行降低", "階段收尾用真實資料驗證", "「待整合」", "文件原則"):
+            self.assertIn("d1d72102", next(x for x in rules.splitlines() if x.startswith("| ") and words in x))
+        events = {r.split("|")[1].strip(): r.split("|")[2] for r in text.split("## 交付規則的實際事件\n")[1].split("\n## ")[0].splitlines() if r.startswith("| ")}
+        self.assertIn("#1473", events["AC 不自行降低"])
+        self.assertIn("沒有照「約 3 個 PR」的頻率", events["階段收尾驗證"])
+        for rule in ("開 PR 後設「待整合」", "文件原則"):
+            self.assertIn("沒有找到事故", events[rule])
+
     def test_an_unsent_draft_is_not_the_users_decision(self):
         text = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8")
         step = next(x for x in text.split("## 換手\n")[1].splitlines() if x.startswith("3. "))

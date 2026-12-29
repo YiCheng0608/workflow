@@ -338,6 +338,45 @@ class PullRequest(Flow):
         self.assertIn("獨立的審查代理", self.cli("review-size", "--shots", 20))
 
 
+class Board(Flow):
+    """有看板的專案：pr-check 過了才提醒開 PR 後要設的欄位。"""
+    CONFIG = {"project_number": 3}
+    STEP = "開 PR 後把看板的 #5 設「待整合」"
+
+    def setUp(self):
+        super().setUp()
+        self.git("checkout", "-qb", "task/5-fix")
+        self.commit("src/a.py")
+
+    def check(self, text=None, code=0, env=None):
+        return self.cli("pr-check", "--base", "origin/master", "--body-file", self.write("pr.md", text or PR_BODY.format(memory="無")), code=code, env=env)
+
+    def test_the_step_is_printed_once_the_check_passes(self):
+        self.assertEqual(self.check().count(self.STEP), 1)
+        self.assertNotIn("看板", self.check(PR_BODY.format(memory=""), code=1))
+
+    def test_ci_does_not_print_it(self):
+        self.assertNotIn("看板", self.check(env={"GITHUB_ACTIONS": "true"}))
+
+    def test_only_the_issues_this_pr_closes_are_named(self):
+        text = "<!-- Closes #9 -->\nCloses #5\n" + PR_BODY.format(memory="無")
+        out = self.check(text)
+        self.assertEqual(out.count("看板"), 1)
+        self.assertIn(self.STEP, out)
+
+    def test_the_name_comes_from_the_config(self):
+        self.setting(text={"board_merging": "In review"})
+        self.assertIn("看板的 #5 設「In review」", self.check())
+
+    def test_without_a_board_there_is_no_step(self):
+        self.setting(project_number=0)
+        self.assertNotIn("看板", self.check())
+
+    def setting(self, **more):
+        f = self.root / ".devflow" / "workflow.json"
+        f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), **more}, ensure_ascii=False), encoding="utf-8")
+
+
 class StrictPullRequest(Flow):
     CONFIG = {"strict": True}
 
