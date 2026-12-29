@@ -5,12 +5,48 @@ import re
 import sys
 import unittest
 
-from flow import Flow
+from flow import AC3, Flow, body
 from helper import SKILL
 
 TEMPLATE = SKILL / "assets" / "templates" / "guardrails.md"
 TABLE = "docs/GUARDRAILS.md"
 RULE = "--- | --- | --- |\n"
+
+
+def lessons_manual():
+    return (SKILL / "references" / "close.md").read_text(encoding="utf-8").split("\n## 防再犯\n")[1]
+
+
+class SecondTime(Flow):
+    """照手冊寫的順序記錄先例與這次，這次的單結案時要擋得到。"""
+    URLS = {"先例的留言": "https://github.com/o/app/issues/3#issuecomment-1", "這次的留言": "https://github.com/o/app/issues/5#issuecomment-2"}
+
+    def setUp(self):
+        super().setUp()
+        self.gh["issues"] = [self.issue(5)]
+        self.snap()
+        self.dispatch()
+        head = self.commit("src/a.py", cwd=self.tree())
+        self.git("merge", "-q", "--no-ff", "-m", "Merge", "task/5-fix")
+        merged = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", "master")
+        text = "Closes #5\n\n- 會過期的記憶：無\n"
+        self.gh.update(issues=[], merged=[self.pr(9, "task/5-fix", head, text, state="MERGED", mergeCommit={"oid": merged})])
+        self.gh["runs"].append(self.run_row(2, merged))
+        self.threads.append(self.issue(5, text=body(AC3.replace("[ ]", "[x]")), state="CLOSED"))
+
+    def test_close_catches_it_after_recording_in_the_written_order(self):
+        order = re.findall(r"`D lesson record --key <固定字串> --url <([^>]+)>`", lessons_manual())
+        self.assertEqual(set(order), set(self.URLS))
+        none = self.write("search.json", [])
+        for which in order:
+            self.cli("lesson", "record", "--key=--no-commit", "--url", self.URLS[which], "--search-file", none)
+
+        def close(code):
+            self.snap()
+            return self.cli("close", 5, code=code)
+        self.by_hand(close, "同類錯誤第二次還沒有檢查：--no-commit")
+        self.assertIn(self.URLS["這次的留言"], self.cli("lesson", "list", code=1))
 
 
 class Table(Flow):
@@ -65,16 +101,17 @@ class Template(unittest.TestCase):
 
 class Manual(unittest.TestCase):
     def setUp(self):
-        text = (SKILL / "references" / "close.md").read_text(encoding="utf-8").split("\n## 防再犯\n")[1]
-        self.part = dict(re.findall(r"^### (.+)\n((?:(?!### ).*\n)*)", text, re.M))
+        self.part = dict(re.findall(r"^### (.+)\n((?:(?!### ).*\n)*)", lessons_manual(), re.M))
 
     def check(self, title, *words):
         for w in words:
             self.assertRegex(self.part[title], w)
 
     def test_how_to_find_precedents(self):
-        self.check("找先例", "git log --all", "gh search issues .*--include-prs", "--json comments", "代理的記憶",
-                   r"\| 日期 \| 連結 \| 發生了什麼 \| 當時的處理 \|", "只有一次：.*就停，不寫檢查.*`第一次：<固定字串>`")
+        self.check("找先例", "git log --all .*-F --grep='", "gh search issues .*--include-prs .* -- '", "--json body,comments",
+                   "`reviews` 與 `comments`.*gh api --paginate .*/pulls/", "代理的記憶",
+                   r"\| 日期 \| 連結 \| 發生了什麼 \| 當時的處理 \|", "只有這一次：.*`第一次：<固定字串>`.*就停，不寫檢查",
+                   "先例只在 commit、Issue 本文、PR 的 review 或行內留言：先在.*留一則")
 
     def test_how_to_choose_a_layer(self):
         from devflow.lesson import LAYERS
@@ -83,7 +120,7 @@ class Manual(unittest.TestCase):
         self.check("選層", "前面每一層各寫一句為什麼做不到", r"\| 架構 \|.*也要配一個測試")
 
     def test_where_the_check_goes_and_what_it_says(self):
-        self.check("寫檢查並證明", "CI 會跑的地方", "失敗訊息要指出哪個檔、違反哪條規則", r"assets/templates/guardrails\.md")
+        self.check("寫檢查並證明", "CI 會跑的地方", "失敗訊息要指出哪個檔、違反哪條規則", r"assets/templates/guardrails\.md.*加上這次的規則那一列")
 
 
 if __name__ == "__main__":

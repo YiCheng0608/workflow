@@ -20,23 +20,28 @@
 
 ## 防再犯
 
-對照這次的審查、CI 失敗與使用者糾正，每件照下面做。固定字串用指令、檔名或錯誤訊息裡的字，之後才查得到。
+對照這次的審查、CI 失敗與使用者糾正，每件照下面做。固定字串用指令、檔名或錯誤訊息裡的字，之後才查得到；避開 `"` 與 `:`，GitHub 搜尋會把它們當語法。
 
 ### 找先例
 
-1. 查三個地方，關鍵字換成固定字串：
-   - commit：`git log --all --oneline -i --grep="<關鍵字>"`。
-   - Issue、PR 與留言：`gh search issues "<關鍵字>" --repo <owner/name> --include-prs --limit 100 --json number,title,url`，再用 `gh issue view <號> --repo <owner/name> --json comments --jq '.comments[] | "\(.createdAt) \(.url) \(.body)"'` 讀留言。搜尋會帶出不相干的單，讀過內容才算先例；滿 100 筆就換更精確的字再查。
+1. 查三個地方。命令裡的字串用單引號包；以 `-` 開頭時，`D lesson` 的參數寫成 `--key='<固定字串>'`。
+   - commit：`git log --all --oneline -i -F --grep='<固定字串>'`。
+   - Issue 與 PR：`gh search issues --repo <owner/name> --include-prs --limit 100 --json number,title,url -- '<固定字串>'`。滿 100 筆就換更精確的字再查。搜尋會帶出不相干的單，讀過內容才算先例：
+     - 本文與留言：`gh issue view <號> --repo <owner/name> --json body,comments --jq '.body, (.comments[] | "\(.createdAt) \(.url) \(.body)")'`，PR 也用這個。
+     - PR 另外讀 review 與行內留言，下面的命令各跑一次，`<種類>` 是 `reviews` 與 `comments`：`gh api --paginate repos/<owner/name>/pulls/<號>/<種類> --jq '.[] | "\(.submitted_at // .created_at) \(.html_url) \(.body)"'`。
    - 代理的記憶：Claude Code 是 `~/.claude/projects/*/memory/`。只讀，要改的寫進 PR 的「會過期的記憶」。
 2. 列成先例清單，每列一次發生，包含這一次。連結要能點開：
 
    | 日期 | 連結 | 發生了什麼 | 當時的處理 |
    | --- | --- | --- | --- |
 
-3. 跑 `D lesson record --key <固定字串> --url <留言>`。它要你先搜尋「第一次」留言，搜尋不完整就不判定。
-   - 只有一次：在原 Issue 或 PR 留言就停，不寫檢查。第一行寫 `第一次：<固定字串>`，第二行起寫發生了什麼與連結。
-   - 第二次：編成會失敗的檢查，照下面做。命令說第一次、清單卻有先例時，把先例的留言也用 `record` 記一次。
-   - 對照表已列、強制手段是「無」的規則再犯：直接算第二次，加 `--known-rule`，不必找先例。
+3. 用 `D lesson record` 記錄。`--url` 只收 Issue 或 PR 的一般留言（`#issuecomment-`）。它要你先搜尋「第一次」留言時，照印的命令跑，輸出用 `--search-file` 給它；搜尋不完整就不判定。
+   - 只有這一次：在原 Issue 或 PR 留言，第一行寫 `第一次：<固定字串>`，第二行起寫發生了什麼與連結。對這則留言跑 `record` 就停，不寫檢查。
+   - 清單有先例，就是第二次，編成會失敗的檢查。先記先例，最後才記這次；最後記的那張單結案時才會提醒：
+     1. `D lesson record --key <固定字串> --url <先例的留言>`
+     2. `D lesson record --key <固定字串> --url <這次的留言>`
+   - 先例只在 commit、Issue 本文、PR 的 review 或行內留言：先在先例或這次的單留一則寫明經過與連結的留言，用它當先例的留言。
+   - 對照表已列、強制手段是「無」的規則再犯：直接算第二次，記這次的留言並加 `--known-rule`，不必找先例。
 
 要另建任務時跑 `D lesson task --key … --issue <n>`，把先例清單放進那張 Issue。
 
@@ -56,7 +61,7 @@
 
 1. 檢查放在 CI 會跑的地方，本機與 CI 用同一個命令。只產生報告、不會失敗的不算。
 2. 失敗訊息要指出哪個檔、違反哪條規則，看訊息就知道改哪裡。
-3. 同一個 PR 更新規則對照表（`lessons.table`）。還沒有表時，把[範本](../assets/templates/guardrails.md)複製到專案、設好 `lessons.table`；維護規則寫在範本裡。
+3. 同一個 PR 更新規則對照表（`lessons.table`）。還沒有表時，把[範本](../assets/templates/guardrails.md)複製到專案、設好 `lessons.table`，並加上這次的規則那一列；`prove` 只看這個檔有沒有改，不看內容。維護規則寫在範本裡。
 4. commit 後跑 `D lesson prove --key … --layer … --base <修正前> --path <修正的程式> -- <檢查命令>`。它在暫存 worktree 證明舊版會紅、新版會綠；輸出貼進 PR。文件層沒有檢查可以證明，它不收，用 `lesson task` 交給改文件的任務。
 5. 檢查落地後會過期的記憶，在 PR 的「會過期的記憶」寫檔名與改法。
 
