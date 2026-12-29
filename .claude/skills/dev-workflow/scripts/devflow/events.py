@@ -145,54 +145,104 @@ def wake_due(p, unnotified: list, new: list, now: float, retry: bool) -> bool:
     return retry and (NOW in tiers or (oldest is not None and now - oldest >= p["monitor"]["batch_minutes"] * 60))
 
 
-def cmd_poll(args) -> int:
-    p = args.p()
-    logs = p.claim()
-    snap = snapshot.load(p, args.now).need()
+class Round:
+    """記完一輪事件之後的判定；events poll 與 events run 共用。"""
+
+    def __init__(self, p, q: Queue, new: list, now: float):
+        self.p, self.queue, self.new, self.now = p, q, new, now
+        self.pending = q.pending()
+        self.left = [e for e in self.pending if e["seq"] > q.notified()]
+        last = q.wakes[-1] if q.wakes else None
+        retry = not last or last["ok"] or now - epoch(last["at"]) >= p["monitor"]["wake_retry_minutes"] * 60
+        # 上一次不知道有沒有送到：重試時間到之前只看它之後的事件，免得同一批連著送兩次
+        left = [e for e in self.left if e["seq"] > last["upto"]] if last and last.get("unsure") and not retry else self.left
+        self.wake = bool(left) and wake_due(p, left, new, now, retry)
+        self.unsure = len(self.left) - len(left)
+
+    def counts(self) -> str:
+        return f"新事件 {len(self.new)}、未處理 {len(self.pending)}、還沒通知 {len(self.left)}"
+
+    def notice(self) -> str:
+        return self.p.text("wake_notice").format(count=len(self.pending))
+
+    def unattended(self, beat: dict | None) -> str:
+        """佇列放太久沒有統籌處理時，要使用者做的事；"" 是還不用。"""
+        first = min((epoch(e["detected_at"]) for e in self.pending), default=self.now)
+        if self.now - first < self.p["monitor"]["stale_minutes"] * 60 or (beat and epoch(beat["written_at"]) >= first):
+            return ""
+        return f"待使用者：請開統籌。{len(self.pending)} 個事件最早在 {iso(first)}，統籌之後沒有處理"
+
+
+def github_events(p, snap, q: Queue, origin: float) -> list[dict]:
+    found = pr_events(p, snap, q.state.get("prs", []))
+    for key in ("issues", "prs"):
+        for t in snap.rows(key):
+            found += [comment_event(p, t["number"], c) for c in t["comments"] if (epoch(c.get("createdAt")) or 0) >= origin]
+    return found
+
+
+def slot_events(p, logs, snap, now: float) -> list[dict]:
+    found = []
+    r = slots.report(p, snap, now)
+    if r.free and r.ready and not slots.quiet(p, now):
+        hour = datetime.fromtimestamp(now, p.tz).strftime("%Y-%m-%dT%H")
+        found.append(event(f"slots:{hour}", "slots_reminder", "名額", f"空 {r.free} 個，可派 #{r.ready[0][0]}", tier=BATCH))
+    rs = p["research"]
+    if rs["enabled"] and r.free and not r.ready and not r.notes and r.research_open is not None \
+            and r.research_open < rs["max_open"] and not slots.quiet(p, now):
+        valid = research.no_topic_valid(p, logs, snap, now)  # 找過沒有可開的，改成一天提醒一次
+        stamp = datetime.fromtimestamp(now, p.tz).strftime("%Y-%m-%d" if valid else "%Y-%m-%dT%H")
+        found.append(event(f"research:{stamp}", "research_reminder", "名額", f"空 {r.free} 個，沒有可派的單，可開研究單", tier=BATCH))
+    return found
+
+
+def record(p, logs, snap, now: float) -> Round:
+    """記下新事件並判定要不要喚醒。snap 是 None 時只看本機的 session 與承諾，和 GitHub 有關的狀態都不動。"""
     with locked(logs, "events"):
         q = Queue(logs)
-        origin = epoch(q.state.get("origin")) or snap.at - FIRST_LOOK_BACK
-        found = pr_events(p, snap, q.state.get("prs", []))
-        for key in ("issues", "prs"):
-            for t in snap.rows(key):
-                found += [comment_event(p, t["number"], c) for c in t["comments"] if (epoch(c.get("createdAt")) or 0) >= origin]
-        found += session_events(p, logs, args.now) + commitment_events(p, logs, args.now)
-        r = slots.report(p, snap, args.now)
-        if r.free and r.ready and not slots.quiet(p, args.now):
-            hour = datetime.fromtimestamp(args.now, p.tz).strftime("%Y-%m-%dT%H")
-            found.append(event(f"slots:{hour}", "slots_reminder", "名額", f"空 {r.free} 個，可派 #{r.ready[0][0]}", tier=BATCH))
-        rs = p["research"]
-        if rs["enabled"] and r.free and not r.ready and not r.notes and r.research_open is not None \
-                and r.research_open < rs["max_open"] and not slots.quiet(p, args.now):
-            valid = research.no_topic_valid(p, logs, snap, args.now)  # 找過沒有可開的，改成一天提醒一次
-            stamp = datetime.fromtimestamp(args.now, p.tz).strftime("%Y-%m-%d" if valid else "%Y-%m-%dT%H")
-            found.append(event(f"research:{stamp}", "research_reminder", "名額", f"空 {r.free} 個，沒有可派的單，可開研究單", tier=BATCH))
+        found, state = [], {**q.state, "polled_at": iso(now)}
+        if snap:
+            origin = epoch(q.state.get("origin")) or snap.at - FIRST_LOOK_BACK
+            found += github_events(p, snap, q, origin)
+        found += session_events(p, logs, now) + commitment_events(p, logs, now)
+        if snap:
+            found += slot_events(p, logs, snap, now)
+            prs = sorted({r["number"] for r in snap.rows("prs")} | (set() if snap.complete("prs") else set(q.state.get("prs", []))))
+            state = {**q.state, "origin": iso(origin), "polled_at": iso(now), "snapshot_at": iso(snap.at), "prs": prs}
         ids = {e["id"] for e in q.events}
         new = []
         for e in found:
             if e["id"] not in ids:
                 ids.add(e["id"])
-                new.append({"type": "event", "seq": q.seq + len(new) + 1, "detected_at": iso(args.now), **e})
+                new.append({"type": "event", "seq": q.seq + len(new) + 1, "detected_at": iso(now), **e})
         append_lines(logs / EVENTS, new)
         q.events += new
-        prs = sorted({r["number"] for r in snap.rows("prs")} | (set() if snap.complete("prs") else set(q.state.get("prs", []))))
-        write_json(logs / STATE, {**q.state, "origin": iso(origin), "polled_at": iso(args.now), "snapshot_at": iso(snap.at), "prs": prs})
-        pending = q.pending()
-        left = [e for e in pending if e["seq"] > q.notified()]
-        last = q.wakes[-1] if q.wakes else None
-        retry = not last or last["ok"] or args.now - epoch(last["at"]) >= p["monitor"]["wake_retry_minutes"] * 60
-        wake = bool(left) and wake_due(p, left, new, args.now, retry)
+        write_json(logs / STATE, state)
+        return Round(p, q, new, now)
+
+
+def cmd_poll(args) -> int:
+    p = args.p()
+    logs = p.claim()
+    r = record(p, logs, snapshot.load(p, args.now).need(), args.now)
     beat = coordinator.heartbeat(logs)
-    print(f"新事件 {len(new)}、未處理 {len(pending)}、還沒通知 {len(left)}")
-    if wake and beat:
+    print(r.counts())
+    if r.wake and beat:
         print("喚醒統籌：先讀畫面，沒有確認框才送，送完跑 events woke")
         if talk.on_orca(p):
-            print(shlex.join(["orca", "terminal", "read", "--terminal", beat["terminal_handle"], "--screen", "--json"]))
-        print(talk.delivery(p, beat["terminal_handle"], p.text("wake_notice").format(count=len(pending))))
-    first = min((epoch(e["detected_at"]) for e in pending), default=args.now)
-    if args.now - first >= p["monitor"]["stale_minutes"] * 60 and (not beat or epoch(beat["written_at"]) < first):
-        print(f"待使用者：請開統籌。{len(pending)} 個事件最早在 {iso(first)}，統籌之後沒有處理")
+            print(shlex.join(read_command(beat["terminal_handle"])))
+        print(talk.delivery(p, beat["terminal_handle"], r.notice()))
+    if text := r.unattended(beat):
+        print(text)
     return OK
+
+
+def read_command(terminal: str) -> list[str]:
+    return ["orca", "terminal", "read", "--terminal", terminal, "--screen", "--json"]
+
+
+def wake_row(now: float, ok: bool, upto: int, detail: str = "", **more) -> dict:
+    return {"type": "wake", "at": iso(now), "ok": ok, "upto": upto, "detail": detail, **more}
 
 
 def cmd_woke(args) -> int:
@@ -202,7 +252,7 @@ def cmd_woke(args) -> int:
         q = Queue(logs)
         if args.screen_file and (why := talk.screen_problem(p, talk.read_screen(args.screen_file))):
             args.failed = why
-        append_lines(logs / EVENTS, [{"type": "wake", "at": iso(args.now), "ok": not args.failed, "upto": q.seq, "detail": args.failed or ""}])
+        append_lines(logs / EVENTS, [wake_row(args.now, not args.failed, q.seq, args.failed)])
     print(f"喚醒失敗已記：{args.failed}" if args.failed else f"已通知到 seq {q.seq}")
     return REFUSED if args.failed else OK
 
@@ -268,6 +318,9 @@ def register(sub) -> None:
     c = sub.add_parser("events", help="事件佇列：輪詢、列出、處理完推進")
     s = c.add_subparsers(dest="sub", required=True)
     s.add_parser("poll", help="從快照記新事件，決定要不要喚醒").set_defaults(run=cmd_poll)
+    from . import monitor  # monitor 用這個模組的判定
+
+    s.add_parser("run", help="連網：跑完一輪。抓快照、記事件，需要時讀畫面並叫醒統籌").set_defaults(run=monitor.cmd_run)
     w = s.add_parser("woke", help="記下喚醒結果")
     w.add_argument("--failed", default="", help="失敗原因")
     w.add_argument("--screen-file", help="送出前讀到的畫面；有確認框就記成失敗")

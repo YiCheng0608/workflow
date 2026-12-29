@@ -1,5 +1,5 @@
-"""GitHub 的唯讀快照。`snapshot fetch` 是整個工具唯一會連網的命令：用 gh 既有的登入跑 `snapshot commands`
-那份唯讀查詢並匯入。沒有網路時在別處跑印出的命令，把 JSON 交給 `snapshot import`。其他檢查只讀匯入後的檔。
+"""GitHub 的唯讀快照。整個工具只有這裡會連網，由 `snapshot fetch` 與 `events run` 呼叫：用 gh 既有的登入跑
+`snapshot commands` 那份唯讀查詢並匯入。沒有網路時在別處跑印出的命令，把 JSON 交給 `snapshot import`。其他檢查只讀匯入後的檔。
 
 快照記得每一份查詢完不完整。筆數到了查詢上限就是「未查完」；未查完時不判定「不存在」。"""
 
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from .util import OK, REFUSED, SETUP, USAGE, DevflowError, epoch, iso, locked, one_line, read_json, write_json
@@ -23,6 +24,7 @@ LIMITS = {"issues": 200, "prs": 100, "merged": 50, "runs": 50, "board": 200}
 COMMENT_PAGE = 100
 FUTURE_SECONDS = 60  # 快照時間比現在晚多少以內還當成時鐘誤差
 FETCH_SECONDS = 120  # 整批查詢的時限
+LOCK_SECONDS = 60  # 被強制結束的程序留下的鎖，過這麼久收回
 NO_WORKFLOW = "could not find any workflows"  # gh run list 找不到那個 workflow 時的訊息
 _SECRETS = ((re.compile(r"(?i)authorization:\s*(?:\w+\s+)?\S+|bearer\s+\S+|gh[a-z]_[\w.-]+|github_pat_[\w.-]+|[0-9a-f]{40,}"), "<遮蔽>"),
             (re.compile(r"://[^/\s]+@"), "://<遮蔽>@"))
@@ -129,17 +131,57 @@ def _gh_env(p) -> dict:
     return {**env, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
 
 
-def _stop(proc: subprocess.Popen) -> None:
-    """收掉還在跑的查詢與它開的子程序。"""
-    if proc.poll() is None:
-        try:
-            if hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:
+class Signals:
+    """中止訊號只丟一次 SystemExit，之後再收到的都不理。`with SIGNALS:` 裡收到的先記著，離開時才丟：開子程序與收子程序時用。"""
+
+    def __init__(self):
+        self.held, self.got, self.thrown = 0, None, False
+
+    def listen(self, *names: str) -> None:
+        for name in names:
+            number = getattr(signal, name, None)
+            if number is not None and signal.getsignal(number) != signal.SIG_IGN:  # nohup 忽略的照舊忽略
+                signal.signal(number, self._receive)
+
+    def _receive(self, number, _frame) -> None:
+        if self.got is None:
+            self.got = number
+        self._throw()
+
+    def _throw(self) -> None:
+        if self.got is not None and not self.held and not self.thrown:
+            self.thrown = True
+            sys.exit(128 + self.got)
+
+    def __enter__(self) -> None:
+        self.held += 1
+
+    def __exit__(self, *_) -> None:
+        self.held -= 1
+        self._throw()
+
+
+SIGNALS = Signals()
+STOPS = ("SIGTERM", "SIGHUP", "SIGINT")
+
+
+def stop(procs: list[subprocess.Popen]) -> None:
+    """收掉還在跑的子程序與它們開的。呼叫的地方要放在兩層 finally 裡：訊號只丟一次，打斷了第一層還有第二層。"""
+    with SIGNALS:
+        left = [x for x in procs if x.poll() is None]
+        for proc in left:
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+            except OSError:
                 proc.kill()
-        except OSError:
-            proc.kill()
-        proc.wait()
+        for proc in left:
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:  # 已送出 SIGKILL，卡在核心裡的不等
+                pass
 
 
 def _said(file) -> str:
@@ -158,56 +200,66 @@ def _branch(argv: list[str]) -> str:
 def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> tuple[list, set[int]]:
     """同時跑每個查詢，回傳（依序的 JSON, 還沒有 CI 的是第幾個）；其他任何一個不成就收掉其餘的並丟 DevflowError。
     不經 shell，輸出不落地成有名字的檔。"""
-    from . import dispatch  # dispatch 也用這個模組
-
-    gh, env, jobs, absent = p.tool("gh"), _gh_env(p), [], set()
+    gh, env, jobs = p.tool("gh"), _gh_env(p), []
     try:
-        for key, argv in todo:
-            out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
-            try:
-                proc = subprocess.Popen([gh, *argv[1:]], cwd=p.root, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                        start_new_session=True)
-            except OSError as e:
-                out.close()
-                err.close()
-                raise DevflowError(f"執行不了 gh（{e.strerror}）", SETUP) from None
-            jobs.append((f"{key}（{shlex.join(argv[:3])}）", proc, out, err))
-        end = time.monotonic() + seconds
-        while True:
-            codes = [proc.poll() for _, proc, _, _ in jobs]
-            bad = {}  # 同一個原因只印一次
-            for i, ((name, _, _, err), code) in enumerate(zip(jobs, codes)):
-                if code and i not in absent:
-                    said = _said(err)
-                    # gh 說找不到，本機剛 fetch 的那個分支也確定沒有 workflow 檔：還沒有 CI，不是查詢失敗
-                    if todo[i][0] == "runs" and NO_WORKFLOW in said and dispatch._no_workflows(p, _branch(todo[i][1])):
-                        absent.add(i)
-                    else:
-                        bad.setdefault(f"exit {code}，{said or '沒有訊息'}", []).append(name)
-            if bad:
-                raise DevflowError("查詢失敗：" + "；".join(f"{'、'.join(names)}：{why}" for why, names in bad.items()), SETUP)
-            if None not in codes:
-                break
-            if time.monotonic() > end:
-                late = "、".join(name for (name, *_), code in zip(jobs, codes) if code is None)
-                raise DevflowError(f"查詢超過 {seconds:g} 秒沒有結束：{late}", SETUP)
-            time.sleep(0.05)
-        values = []
-        for i, (name, _, out, _) in enumerate(jobs):
-            if i in absent:
-                values.append(None)
-                continue
-            out.seek(0)
-            try:
-                values.append(json.loads(out.read().decode("utf-8-sig")))
-            except ValueError:
-                raise DevflowError(f"{name} 的輸出不是有效的 JSON", SETUP) from None
-        return values, absent
+        try:
+            for key, argv in todo:
+                out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+                try:
+                    with SIGNALS:
+                        proc = subprocess.Popen([gh, *argv[1:]], cwd=p.root, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                                start_new_session=True)
+                        jobs.append((f"{key}（{shlex.join(argv[:3])}）", proc, out, err))
+                except OSError as e:
+                    out.close()
+                    err.close()
+                    raise DevflowError(f"執行不了 gh（{e.strerror}）", SETUP) from None
+            return _answers(p, todo, jobs, seconds)
+        finally:
+            stop([proc for _, proc, _, _ in jobs])
     finally:
-        for _, proc, out, err in jobs:
-            _stop(proc)
+        stop([proc for _, proc, _, _ in jobs])
+        for _, _, out, err in jobs:
             out.close()
             err.close()
+
+
+def _answers(p, todo, jobs, seconds: float) -> tuple[list, set[int]]:
+    """等 _run_all 開的查詢都結束，讀出各自的 JSON。"""
+    from . import dispatch  # dispatch 也用這個模組
+
+    absent = set()
+    end = time.monotonic() + seconds
+    while True:
+        codes = [proc.poll() for _, proc, _, _ in jobs]
+        bad = {}  # 同一個原因只印一次
+        for i, ((name, _, _, err), code) in enumerate(zip(jobs, codes)):
+            if code and i not in absent:
+                said = _said(err)
+                # gh 說找不到，本機剛 fetch 的那個分支也確定沒有 workflow 檔：還沒有 CI，不是查詢失敗
+                if todo[i][0] == "runs" and NO_WORKFLOW in said and dispatch._no_workflows(p, _branch(todo[i][1])):
+                    absent.add(i)
+                else:
+                    bad.setdefault(f"exit {code}，{said or '沒有訊息'}", []).append(name)
+        if bad:
+            raise DevflowError("查詢失敗：" + "；".join(f"{'、'.join(names)}：{why}" for why, names in bad.items()), SETUP)
+        if None not in codes:
+            break
+        if time.monotonic() > end:
+            late = "、".join(name for (name, *_), code in zip(jobs, codes) if code is None)
+            raise DevflowError(f"查詢超過 {seconds:g} 秒沒有結束：{late}", SETUP)
+        time.sleep(0.05)
+    values = []
+    for i, (name, _, out, _) in enumerate(jobs):
+        if i in absent:
+            values.append(None)
+            continue
+        out.seek(0)
+        try:
+            values.append(json.loads(out.read().decode("utf-8-sig")))
+        except ValueError:
+            raise DevflowError(f"{name} 的輸出不是有效的 JSON", SETUP) from None
+    return values, absent
 
 
 def fetch(p, now: float, seconds: float = FETCH_SECONDS) -> tuple[dict, list[str]]:
@@ -334,33 +386,50 @@ def _save(p, logs: Path, snap: dict, now: float) -> int:
     return OK
 
 
-def cmd_fetch(args) -> int:
-    if not 0 < args.timeout < float("inf"):
-        raise DevflowError("--timeout 要是正的秒數", USAGE)
-    began = time.time()
-    p = args.p()
-    logs = p.claim()
-    for name in ("SIGTERM", "SIGHUP"):  # 被外面中止時也要走到收掉子程序的那一步
-        number = getattr(signal, name, None)
-        if number is not None and signal.getsignal(number) != signal.SIG_IGN:  # nohup 忽略的照舊忽略
-            signal.signal(number, lambda got, _: sys.exit(128 + got))
+@contextmanager
+def _saving(logs: Path):
+    """寫快照的鎖。拿不到多半是前一個被強制結束，說明會自己恢復。"""
+    inside = False
     try:
-        snap, notes = fetch(p, args.now, args.timeout)
+        with locked(logs, "snapshot", stale=LOCK_SECONDS):
+            inside = True
+            yield
+    except DevflowError as e:
+        if inside:
+            raise
+        raise DevflowError(f"{e}。前一個 snapshot fetch 被強制結束時會留下這個鎖，最多 {LOCK_SECONDS} 秒後自動收回；"
+                           "稍後再跑一次就好，不用自己刪。快照沒有更新", e.code) from None
+
+
+def refresh(p, logs: Path, now: float, seconds: float) -> int:
+    """抓一次並寫入快照，印結果。失敗丟 DevflowError，原本的快照不變；同時有較新的快照時留下那份。"""
+    began = time.monotonic()
+    try:
+        snap, notes = fetch(p, now, seconds)
     except DevflowError as e:
         hint = "主線還沒有 workflow 檔時，先跑一次完整的 git fetch 再試。" if NO_WORKFLOW in str(e) else ""
         raise DevflowError(f"{e}\n快照沒有更新。{hint}沒有網路時改在別處跑 snapshot commands 印的命令，再用 snapshot import 匯入", e.code) from None
     for line in notes:
         print(line)
     try:
-        with locked(logs, "snapshot"):  # 同時跑的 fetch 依序比對再寫，較舊的不蓋掉較新的
-            if at := newer(logs / FILE, epoch(snap["fetched_at"]), args.now + time.time() - began):
+        with _saving(logs):  # 同時跑的依序比對再寫，較舊的不蓋掉較新的
+            if at := newer(logs / FILE, epoch(snap["fetched_at"]), now + time.monotonic() - began):
                 print(f"現有的快照較新（{at}），這次 {snap['fetched_at']} 開始抓的沒有寫入")
                 return OK
-            return _save(p, logs, snap, args.now)
+            return _save(p, logs, snap, now)
     except BrokenPipeError:
         raise
     except OSError as e:
         raise DevflowError(f"寫不進 {logs}（{e.strerror or type(e).__name__}）。快照沒有更新", SETUP) from None
+
+
+def cmd_fetch(args) -> int:
+    if not 0 < args.timeout < float("inf"):
+        raise DevflowError("--timeout 要是正的秒數", USAGE)
+    p = args.p()
+    logs = p.claim()
+    SIGNALS.listen(*STOPS)  # 被外面中止時也要走到收掉子程序的那一步
+    return refresh(p, logs, args.now, args.timeout)
 
 
 def cmd_import(args) -> int:

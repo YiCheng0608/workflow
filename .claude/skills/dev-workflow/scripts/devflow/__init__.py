@@ -1,4 +1,4 @@
-"""需求到發布的開發流程工具（標準庫；只有 snapshot fetch 會連網）。"""
+"""需求到發布的開發流程工具（標準庫；只有 snapshot fetch 與 events run 會連網）。"""
 
 __version__ = "1.1.0"
 

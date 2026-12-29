@@ -106,6 +106,8 @@ def screen_problem(p, doc) -> str:
     for mark in p.text("prompt_marks"):
         if mark in text:
             return f"停在權限或信任確認框（畫面有「{mark}」），只有使用者能選"
+    if str(t.get("draft") or "").strip():  # Orca 把輸入框裡的字放在這裡，不在 tail；舊版沒有這個欄位
+        return "輸入框有還沒送出的文字，現在送會連它一起送出；先由使用者送出或清掉"
     return ""
 
 

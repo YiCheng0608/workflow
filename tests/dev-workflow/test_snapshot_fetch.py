@@ -218,6 +218,45 @@ class Fetch(Base):
                 self.assert_all_stopped()
                 self.assertFalse(self.file.exists())
 
+    # 收子程序的時候又收到訊號：每次 killpg 之前先對自己送一次
+    AGAIN = ("import os, signal, sys; sys.path.insert(0, sys.argv[1]); from devflow import cli; real = os.killpg\n"
+             "def again(*a):\n    os.kill(os.getpid(), signal.SIGTERM)\n    real(*a)\n"
+             "os.killpg = again; sys.exit(cli.main(['snapshot', 'fetch']))")
+
+    def test_another_signal_while_ending_the_queries_leaves_none(self):
+        child = self.box / "gh.log.child"
+        for reply in self.replies.values():
+            reply["sleep"] = 60
+        self.replies["issue view"]["child"] = True
+        for name, broken in (("中止時", False), ("查詢失敗時", True)):
+            with self.subTest(name):
+                child.unlink(missing_ok=True)
+                self.log.unlink(missing_ok=True)
+                self.replies["issue list"] = {"sleep": 3 if broken else 60, "exit": 1, "err": "壞了"}
+                proc = subprocess.Popen([sys.executable, "-B", "-c", self.AGAIN, str(SKILL / "scripts")], cwd=self.root, env={**self.env, **self.fenv()},
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.addCleanup(proc.wait)
+                self.addCleanup(proc.kill)
+                self.wait_for(lambda: child.exists() and child.read_text() and len(self.calls()) == len(self.replies))
+                if not broken:
+                    proc.send_signal(signal.SIGTERM)
+                self.assertEqual(proc.wait(20), 128 + signal.SIGTERM)
+                self.assert_all_stopped()
+
+    def test_a_lock_left_by_a_killed_fetch_says_it_heals_itself(self):
+        self.snap()
+        before = self.file.read_bytes()
+        lock = self.logs / ".snapshot.lock"
+        lock.touch()
+        self.fetch(code=2)
+        for words in ("60 秒後自動收回", "稍後再跑一次", "快照沒有更新"):
+            self.assertIn(words, self.err)
+        self.assertEqual(self.file.read_bytes(), before)
+        os.utime(lock, (time.time() - 61,) * 2)
+        self.fetch()
+        self.assertNotEqual(self.file.read_bytes(), before)
+        self.assertFalse(lock.exists())
+
     def test_nohup_still_ignores_a_hangup(self):
         self.replies["issue view"]["sleep"] = 2
         proc = self.start(before=["nohup"])

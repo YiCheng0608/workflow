@@ -81,7 +81,8 @@
     "wake_retry_minutes": 10,
     "stale_minutes": 60,
     "engineer_waiting_minutes": 30,
-    "prompt_blocked_minutes": 10
+    "prompt_blocked_minutes": 10,
+    "round_seconds": 180
   },
   "review": {
     "required_checks": ["required", "pr"],
@@ -191,6 +192,6 @@
     "review_notice": "請讀取審查任務檔 {task_file}（UTF-8），依其內容審查：只讀不寫、不留言，最後在這裡輸出回報。",
     "comment_notice": "請讀並處理：{url}",
     "wake_notice": "有 {count} 個事件，請處理佇列。",
-    "prompt_marks": ["trust the contents", "Trust this", "trust this", "Adding a new directory", "Yes, add it", "one you trust", "Do you trust", "Would you like", "Sign in", "Review hooks", "Do you want to proceed?", "Enter to confirm", "Esc to cancel"]
+    "prompt_marks": ["trust the contents", "Trust this", "trust this", "Adding a new directory", "Yes, add it", "one you trust", "Do you trust", "Would you like", "Sign in", "Review hooks", "Do you want to proceed?", "Enter to confirm", "enter to confirm", "Esc to cancel", "esc to cancel"]
   }
 }
