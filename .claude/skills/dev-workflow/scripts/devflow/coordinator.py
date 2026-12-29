@@ -355,13 +355,15 @@ def cmd_take_over(args) -> int:
         beat(logs, me, args.terminal, args.now)
         marker(logs, args.old).unlink(missing_ok=True)
     print(f"已接手：{args.old} 退役，之後它的統籌寫入都會被拒")
+    print("先讀現況頁：devflow.py patrol --overview（快照過期時先重新匯入，再跑 events poll）。它只是索引，對某張單動作前再讀那張單的原文")
     print(f"未兌現的承諾 {len(book.open)} 則：")
     for line in commitments.listing(p, book, args.now):
         print("  " + line)
     pending = events.Queue(logs).pending()
     print(f"未處理的事件 {len(pending)} 個" + (f"（seq {pending[0]['seq']}～{pending[-1]['seq']}）" if pending else ""))
     if handle := old.get("terminal_handle"):
-        print(f"舊 terminal {handle}：先讀畫面與沒送出的草稿，有使用者交代就補到治理單，閒置後再關")
+        print(f"舊 terminal {handle}：先讀畫面，有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，"
+              "先向使用者確認是不是本人要說的，確認了才補。都處理完再關")
         if p["dispatch"]["backend"] == "orca":
             print(shlex.join(["orca", "terminal", "read", "--terminal", handle, "--screen", "--json"]))
     return OK
