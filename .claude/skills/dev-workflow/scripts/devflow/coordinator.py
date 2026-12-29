@@ -144,14 +144,16 @@ def compaction_log(logs, session: str):
 
 def hook_compactions(logs, session: str) -> int | None:
     """hook 記的主對話壓縮次數；沒有紀錄是 None，分不出是沒壓縮過還是沒裝 hook。
-    子代理壓縮時 session_id 與紀錄路徑都是父 session 的，只能用 agent_id 分。"""
+    子代理壓縮時 session_id 與紀錄路徑都是父 session 的，只能用 agent_id 分。
+    摘要雜湊相同的是同一次。沒有摘要的列分不出是不是同一次：有別的列認得出來就不算它們，全都沒有才合起來算 1 次。"""
     path = compaction_log(logs, session)
     if not path.is_file():
         return None
     rows, bad = read_lines(path)
-    if bad or any(not isinstance(r.get("agent_id"), str) for r in rows):
+    if bad or any(not isinstance(r.get("agent_id"), str) or not isinstance(r.get("summary", ""), str) for r in rows):
         raise DevflowError(f"hook 的壓縮紀錄有讀不懂的列：{path}")
-    return sum(not r["agent_id"] for r in rows)
+    seen = {r.get("summary", "") for r in rows if not r["agent_id"]}
+    return len(seen - {""}) or len(seen)
 
 
 def transcript(env, session: str):
@@ -178,7 +180,7 @@ def _tokens(row: dict) -> int | None:
 def read_transcript(path) -> tuple[int, int | None]:
     """(主對話壓縮次數, 最後一次呼叫的 context；壓縮後還沒有呼叫是 None)。
     一次模型呼叫都認不出來就當成格式不認得：這時沒看到壓縮不代表 0 次。"""
-    count, context, known = 0, None, False
+    count, context, known, seen = 0, None, False, set()
     with open(path, "rb") as f:
         for raw in f:
             marks = b"compact_boundary" in raw or b'"compacted"' in raw
@@ -193,6 +195,11 @@ def read_transcript(path) -> tuple[int, int | None]:
             if not isinstance(row, dict):
                 continue
             if row.get("type") == "compacted" or row.get("subtype") == "compact_boundary" and row.get("type") == "system" and not row.get("isSidechain"):
+                mark = row.get("uuid")
+                if isinstance(mark, str):
+                    if mark in seen:  # 同一列又寫了一次
+                        continue
+                    seen.add(mark)
                 count, context = count + 1, None
                 continue
             try:
@@ -208,7 +215,7 @@ def read_transcript(path) -> tuple[int, int | None]:
 
 def measured(p, logs, session: str, compactions: int | None, context: int | None) -> tuple[int | None, int | None, list[str]]:
     """(壓縮次數, context, 要印的說明)。手動給的優先；讀不到是 None 並說明原因，不當成 0，也不中斷。
-    對話紀錄與 hook 都只算主對話，也都只會少算（紀錄換了寫法、hook 中途才裝），所以次數取大的。"""
+    對話紀錄與 hook 都只算主對話、同一次只算一次，剩下的誤差只會是少算（紀錄換了寫法、hook 中途才裝、摘要認不出來），所以次數取大的。"""
     if compactions is not None and context is not None:
         return compactions, context, []
 
