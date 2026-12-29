@@ -7,7 +7,7 @@ description: 需求到發布的開發流程，單一統籌加多個工程師 ses
 
 這裡只寫流程與什麼時候跑哪個檢查。規則的值在專案的 `.devflow/workflow.json`；命令拒絕時照它印的原因處理，不繞過。
 
-`D` 指 `python3 <這個 Skill 的目錄>/scripts/devflow.py`，在專案任何子目錄或 worktree 裡都能跑。工具不連網：對 GitHub 的命令由它印出來、你來跑。
+`D` 指 `python3 <這個 Skill 的目錄>/scripts/devflow.py`，在專案任何子目錄或 worktree 裡都能跑。只有 `D snapshot fetch` 會連網：用 `gh` 既有的登入跑唯讀查詢，更新 GitHub 快照。其他命令都離線，對 GitHub 的寫入由它印出命令、你來跑。沒有網路時改用手動匯入，見 [setup](references/setup.md#更新-github-快照)。
 
 ## 先判斷
 
