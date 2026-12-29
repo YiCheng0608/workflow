@@ -162,7 +162,7 @@ hook 看不到所有情況，建議在 GitHub 另外設主線規則：必要檢�
 SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/workflow.git "$SRC" && "$SRC/install.sh" --target claude-project --replace
 ```
 
-更新後跑 `D doctor`，專案安裝要再提交一次。`.devflow/` 與 hook 設定不會被改。沒加 `--replace` 時，版本不同只會列出差異並停下。
+更新後跑 `D doctor`，專案安裝要再提交一次。`.devflow/` 與 hook 設定不會被改；已接上 Claude Code hook 的專案要重跑 `D hook-config --provider claude --scope project --write`（個人安裝是 `--scope user`），才會加上記錄壓縮次數的 `PostCompact`。沒加 `--replace` 時，版本不同只會列出差異並停下。
 
 **還原**：更新時會先備份，並印出還原命令，照著執行即可。專案安裝也可以用 Git 還原。
 

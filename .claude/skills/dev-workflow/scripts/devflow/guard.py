@@ -7,6 +7,7 @@ exit 0 放行。讀不懂輸入或設定時也是 exit 2：寧可擋下。專案
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,7 @@ import sys
 from pathlib import Path
 
 from . import authorize, config, coordinator, envfiles, paths, release, remote, shell, slots, talk
-from .util import OK, DevflowError, epoch, iso, one_line, read_json, read_lines, read_text, write_json
+from .util import OK, DevflowError, append_lines, epoch, iso, one_line, read_json, read_lines, read_text, write_json
 
 DENY = 2
 FILE_KEYS = ("file_path", "path", "notebook_path")
@@ -450,6 +451,16 @@ class Guard:
             if talk.marked(self.p, body) and not self.coordinator_now():
                 raise Deny("統籌標記只有現任統籌能用")
 
+    def compacted(self, doc: dict) -> None:
+        """記下一次完成的壓縮。用 PostCompact 不用 PreCompact：這支 hook 判定不了時以 2 結束，在 PreCompact 會擋住壓縮。
+        專案與個人都接了 hook 時，同一次壓縮會跑兩次；摘要的雜湊讓讀的那邊認得出是同一次。不記摘要的內容。"""
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.session):
+            text = doc.get("compact_summary")
+            digest = hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest() if text and isinstance(text, str) else ""
+            self.p.claim()
+            append_lines(coordinator.compaction_log(self.logs, self.session),
+                         [{"at": iso(self.now), "trigger": str(doc.get("trigger") or ""), "agent_id": str(doc.get("agent_id") or ""), "summary": digest}])
+
     def turn(self, event: str, doc: dict) -> str:
         """工程師 session 的回合狀態；回合結束沒留言時提醒一次。"""
         if self.p.env.get(coordinator.ROLE) == "reviewer":
@@ -496,6 +507,8 @@ def cmd_hook(args) -> int:
             if g.notes:
                 text = "dev-workflow 人工核對（不擋）：" + "；".join(g.notes)
                 print(json.dumps({"systemMessage": text, "hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}, ensure_ascii=False))
+        elif event == "PostCompact":
+            g.compacted(doc)
         elif text := g.turn(event, doc):
             print(text)
     except Deny as e:
