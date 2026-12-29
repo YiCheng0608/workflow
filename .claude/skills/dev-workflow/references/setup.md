@@ -23,7 +23,7 @@
 5. `D doctor`：`problems` 是空的（exit 0）才算好；`warnings` 逐項看過；`treated_as_docs` 是目前會當成文件、不要求 Issue 的位置，不該有程式目錄。它看設定與檔案，看不到 Codex 核可了沒，也不會連到 GitHub 核對檢查名稱。
    用 Codex 時再照下面的[Codex 的沙箱](#codex-的沙箱)決定要開放哪些位置。
 6. 用 PR 把 `.devflow/`、專案裡的 Skill 與 hook 設定合併進主線，再派工。
-7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時先跑一次完整的 `git fetch`，`D snapshot fetch` 確認每個長期分支都沒有 workflow 檔後就不查 CI。手動匯入時 `gh run list` 會失敗，不給 `--runs`。
+7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時先跑一次完整的 `git fetch`，再跑 `D snapshot fetch`：它照樣查每個長期分支的 CI，只有 `gh` 回報找不到 workflow、本機剛 fetch 的那個分支也沒有 workflow 檔時，才當成那個分支還沒有 CI，`runs` 標「未查完」；其他失敗一律不換快照。手動匯入時 `gh run list` 會失敗，那個分支不給 `--runs`。
 
 ## 更新 GitHub 快照
 
@@ -36,6 +36,7 @@
 - 有網路時用 `D snapshot fetch`。先用 `gh auth status` 確認已登入；有設看板時，登入要有讀 Projects 的權限。
 - 任何一個查詢失敗、沒登入、輸出不是 JSON，或整批超過 `--timeout`（預設 120 秒）：exit 2、印原因，原有的快照不變。
 - 筆數到查詢上限時照常匯入，標「未查完」。
+- 開始抓之後，別的命令已寫入更新的快照時，保留較新的那份並印出說明（exit 0）。
 - 快照整份換新，之前用 `--add` 補的單張要重新補。
 - 沒有網路時：在有網路的地方跑 `D snapshot commands` 印的每個命令，各存成檔，再用 `D snapshot import` 匯入：清單依序給 `--issues`、`--prs`、`--merged`、`--runs`、`--board`，`gh issue view` 的輸出給 `--thread`。
 

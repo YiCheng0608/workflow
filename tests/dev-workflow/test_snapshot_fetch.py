@@ -8,8 +8,9 @@ import subprocess
 import sys
 import time
 
-from flow import Flow
+from flow import FETCHED, Flow
 from helper import GIT, NOW, SKILL
+from test_delivery import ReadyPR
 
 # 每次呼叫把 argv 與開始時間記進 LOG，照 PLAN 的第一個相符項回應；PLAN 的鍵是 argv 的片段。
 FAKE = f"#!{sys.executable}\n" + '''
@@ -124,6 +125,14 @@ class Fetch(Base):
         self.replies["issue list"] = {"exit": 1, "err": "HTTP 401: $GH_TOKEN 無效"}
         self.refused("HTTP 401")
         self.assertNotIn(self.TOKEN, self.err)
+        for secret in ("ghs_123_eyJh-b.eyJp_c.s1G-n", "github_pat_11AB_c-d.eTail", "0123456789abcdef" * 2 + "01234567", "dGVz.dC1-0"):
+            for shown in (f"Authorization: Bearer {secret}", f"authorization: token {secret}", f"bearer {secret}", f"https://user:{secret}@github.com/o/app",
+                          *([secret] if secret[:2] != "dG" else [])):
+                self.replies["issue list"] = {"exit": 1, "err": f"壞了 {shown} 結尾"}
+                self.fetch(code=2)
+                self.assertRegex(self.err, "壞了 .*<遮蔽>.* 結尾")
+                for part in (secret, *secret.split(".")[1:]):
+                    self.assertNotIn(part, self.err, shown)
         for f in self.home.rglob("*"):
             if f.is_file():
                 self.assertNotIn(self.TOKEN.encode(), f.read_bytes(), f)
@@ -182,20 +191,85 @@ class Fetch(Base):
         self.assertLess(time.monotonic() - began, 30)
         self.assert_all_stopped()
 
-    def test_being_terminated_also_ends_the_queries(self):
-        self.replies["issue view"] = {"sleep": 60, "child": True, "out": {}}
-        proc = subprocess.Popen([sys.executable, "-B", str(self.script), "snapshot", "fetch"], cwd=self.root,
-                                env={**self.env, **self.fenv()}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def start(self, *args, before=(), **env):
+        proc = subprocess.Popen([*before, sys.executable, "-B", str(self.script), *args, "snapshot", "fetch"], cwd=self.root,
+                                env={**self.env, **self.fenv(**env)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
-        child = self.box / "gh.log.child"
+        return proc
+
+    def wait_for(self, ready):
         end = time.monotonic() + 20
-        while not (child.exists() and child.read_text()) and time.monotonic() < end:
+        while not ready() and time.monotonic() < end:
             time.sleep(0.05)
-        proc.send_signal(signal.SIGTERM)
-        self.assertEqual(proc.wait(20), 128 + signal.SIGTERM)
-        self.assert_all_stopped()
-        self.assertFalse(self.file.exists())
+        self.assertTrue(ready())
+
+    def test_being_terminated_also_ends_the_queries(self):
+        self.replies["issue view"] = {"sleep": 60, "child": True, "out": {}}
+        child = self.box / "gh.log.child"
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(number):
+                child.unlink(missing_ok=True)
+                proc = self.start()
+                self.wait_for(lambda: child.exists() and child.read_text())
+                proc.send_signal(number)
+                self.assertEqual(proc.wait(20), 128 + number)
+                self.assert_all_stopped()
+                self.assertFalse(self.file.exists())
+
+    def test_nohup_still_ignores_a_hangup(self):
+        self.replies["issue view"]["sleep"] = 2
+        proc = self.start(before=["nohup"])
+        self.wait_for(lambda: self.log.exists() and len(self.calls()) == len(self.replies))
+        proc.send_signal(signal.SIGHUP)
+        self.assertEqual(proc.wait(20), 0)
+
+    def test_an_older_fetch_does_not_replace_a_newer_snapshot(self):
+        """先開始的那次最後才結束：留下後開始的那次的結果。"""
+        for reply in self.replies.values():
+            reply["sleep"] = 6
+        slow = self.start(PLAN=str(self.write("slow.json", list(self.replies.items()))))
+        self.wait_for(lambda: self.log.exists() and self.calls())
+        time.sleep(1.1)  # 取得時間只到秒
+        self.replies = {k: {**v, "sleep": 0} for k, v in self.replies.items()}
+        self.replies["issue list"]["out"] = []
+        fast = self.start()
+        self.assertEqual(fast.wait(20), 0)
+        self.assertIsNone(slow.poll())
+        kept = self.file.read_bytes()
+        self.assertEqual(slow.wait(30), 0)
+        self.assertIn("現有的快照較新", slow.stdout.read())
+        self.assertEqual(self.file.read_bytes(), kept)
+        self.assertEqual(json.loads(kept)["issues"], [])
+
+    def test_an_unusable_snapshot_does_not_block_the_next_fetch(self):
+        self.fetch()
+        good = self.file.read_bytes()
+        self.snap(now="2026-12-28T12:00:00+08:00", fetched="2026-12-28T04:00:00Z")  # 對 NOW 來說在未來
+        for bad in (self.file.read_bytes(), b"{", b"[]", b"{}"):
+            self.file.write_bytes(bad)
+            self.fetch()
+            self.assertEqual(self.file.read_bytes(), good)
+
+    def test_an_import_may_still_go_back_in_time(self):
+        self.fetch()
+        self.snap()
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["fetched_at"], FETCHED)
+
+    def test_a_failed_write_says_so_and_keeps_the_old_snapshot(self):
+        self.snap()
+        before = self.file.read_bytes()
+        for key in ("issue list", "pr list --repo o/app --state open"):  # 各自放得下，合起來超過上限
+            self.replies[key]["out"][0]["body"] = "x" * 40000
+        limit = "import os, resource, sys; resource.setrlimit(resource.RLIMIT_FSIZE, (60000, 60000)); os.execv(sys.argv[1], sys.argv[1:])"
+        proc = self.start("--now", NOW, before=[sys.executable, "-c", limit])
+        out = proc.communicate(timeout=30)[0]
+        self.assertEqual(proc.returncode, 2, out)
+        self.assertIn("快照沒有更新", out)
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual([x.name for x in self.logs.iterdir() if x.name.endswith((".tmp", ".lock"))], [])
 
     def test_a_timeout_must_be_a_positive_number(self):
         for bad in ("0", "-1", "nan", "inf", "x"):
@@ -226,22 +300,33 @@ class Fetch(Base):
 
 class NoWorkflows(Base):
     """主線還沒有任何 workflow 檔時，gh run list 會失敗。"""
-    CONFIG = {"governance_issue": 0}
+    CONFIG = {"governance_issue": 0, "integration_branches": ["develop"]}
+    NONE = {"exit": 1, "err": "could not find any workflows named CI", "out": ""}
 
     def setUp(self):
         super().setUp()
-        self.replies = {k: v for k, v in self.replies.items() if k == "issue list" or k.startswith("pr list")}
-        self.replies["run list"] = {"exit": 1, "err": "could not find any workflows named CI", "out": ""}
-
-    def ran(self):
-        return [c["argv"][:2] for c in self.calls()]
-
-    def test_ci_is_not_asked_when_the_base_surely_has_no_workflow(self):
+        self.replies = {k: v for k, v in self.replies.items() if k.split()[0] in ("issue", "pr", "--branch") and k != "issue view"}
+        self.git("push", "-q", "origin", "master:develop")
         self.git("fetch", "-q", "origin")
+
+    def add_workflow(self, branch):
+        self.git("checkout", "-q", "-B", "work", f"origin/{branch}")
+        self.commit(".github/workflows/ci.yml", "name: X\n")
+        self.git("push", "-q", "origin", f"work:{branch}")
+        self.git("checkout", "-q", "master")
+        self.git("fetch", "-q", "origin")
+
+    def runs(self):
+        doc = json.loads(self.file.read_text(encoding="utf-8"))
+        return [r["databaseId"] for r in doc["runs"]], doc["complete"]["runs"]
+
+    def test_a_base_without_workflows_has_no_ci(self):
+        self.replies["--branch master"] = self.replies["--branch develop"] = self.NONE
         out = self.fetch()
-        self.assertIn("master 還沒有 workflow 檔，沒有查 CI", out)
+        for branch in ("master", "develop"):
+            self.assertIn(f"{branch} 還沒有 workflow 檔，沒有 CI 可查", out)
         self.assertIn("runs 0（未查完）", out)
-        self.assertNotIn(["run", "list"], self.ran())
+        self.assertEqual(sum(c["argv"][:2] == ["run", "list"] for c in self.calls()), 2)
         fetched = self.file.read_bytes()
         args = []
         for flag, reply in zip(("--issues", "--prs", "--merged"), self.replies.values()):
@@ -249,15 +334,57 @@ class NoWorkflows(Base):
         self.cli("snapshot", "import", *args, "--fetched-at", NOW)
         self.assertEqual(self.file.read_bytes(), fetched)
 
-    def test_an_unsure_or_present_workflow_is_asked_and_a_failure_counts(self):
-        head = self.root / ".git" / "FETCH_HEAD"
-        os.utime(head, (time.time() - 7200,) * 2)
-        self.refused("could not find any workflows", "完整的 git fetch")
-        self.commit(".github/workflows/ci.yml", "name: X\n")
-        self.git("push", "-q", "origin", "master")
-        self.git("fetch", "-q", "origin")
+    def test_one_branch_does_not_answer_for_another(self):
+        good = dict(self.replies)
+        for none, other, kept in (("master", "develop", 2), ("develop", "master", 1)):
+            with self.subTest(none):
+                self.replies = {**good, f"--branch {none}": self.NONE}
+                out = self.fetch()
+                self.assertIn(f"{none} 還沒有 workflow 檔", out)
+                self.assertNotIn(f"{other} 還沒有 workflow 檔", out)
+                self.assertEqual(self.runs(), ([kept], False))
+                self.replies[f"--branch {other}"] = {"exit": 1, "err": "HTTP 502", "out": ""}
+                self.refused("HTTP 502")
+        self.add_workflow("develop")
+        self.replies = {**good, "--branch master": self.NONE, "--branch develop": self.NONE}
         self.refused("could not find any workflows")
-        self.assertIn(["run", "list"], self.ran())
+
+    def test_only_that_message_from_a_surely_empty_base_is_excused(self):
+        self.replies["--branch master"] = {"exit": 1, "err": "HTTP 502", "out": ""}
+        self.refused("HTTP 502")
+        self.assertNotIn("git fetch", self.err)
+        self.replies["issue list"], good = self.NONE, self.replies["issue list"]
+        self.replies["--branch master"] = self.NONE
+        self.refused("issues（gh issue list）")
+        self.replies["issue list"] = good
+        os.utime(self.root / ".git" / "FETCH_HEAD", (time.time() - 7200,) * 2)
+        self.refused("could not find any workflows", "完整的 git fetch")
+        self.add_workflow("master")
+        self.refused("could not find any workflows")
+
+
+class RemoteCI(Base, ReadyPR):
+    CONFIG = {"governance_issue": 0}
+
+    def test_a_red_base_unknown_to_the_local_clone_still_blocks_the_merge(self):
+        """本機剛 fetch 的主線沒有 workflow 檔，但 GitHub 上已經有紅的 run。"""
+        self.git("fetch", "-q", "origin")
+        red = [self.run_row(3, "c" * 40, "failure")]
+        self.replies = {"issue list": {"out": []}, "pr list --repo o/app --state open": {"out": [self.one]},
+                        "pr list --repo o/app --state merged": {"out": []}, "run list": {"out": red}}
+        self.fetch()
+        fetched = self.file.read_bytes()
+        self.cli("merge-check", 9, code=1)
+        self.assertIn("master 的 CI 是紅的", self.err)
+        args = []
+        for flag, reply in zip(("--issues", "--prs", "--merged", "--runs"), self.replies.values()):
+            args += [flag, self.write(f"{flag}.json", reply["out"])]
+        self.cli("snapshot", "import", *args, "--fetched-at", NOW)
+        self.assertEqual(self.file.read_bytes(), fetched)
+        self.cli("merge-check", 9, code=1)
+        self.replies["run list"] = {"out": [self.run_row(3, "c" * 40)]}
+        self.fetch()
+        self.cli("merge-check", 9)  # 紅的 run 是唯一擋下的原因
 
 
 class Manual(Flow):

@@ -181,7 +181,7 @@ class Docs(unittest.TestCase):
             return next(x for x in text.split(f"## {title}\n")[1].split("\n## ")[0].splitlines() if x.startswith(f"| {start}"))
         for words in ("monitor.sh", "patrol.sh", "d1d72102", "`snapshot fetch`", "`snapshot import`", "exit 2"):
             self.assertIn(words, row("stock-lab 規則", "一次抓完 GitHub 狀態"))
-        for words in ("`stock-lab #1613`", "不是 `gh`", "沒有找到"):
+        for words in ("`stock-lab #1613`", "沒有重現", "所有呼叫一起變慢", "沒有找到"):
             self.assertIn(words, row("交付規則的實際事件", "一次抓完 GitHub 狀態"))
         for start, words in (("讀取 GitHub", "手動跑 `snapshot fetch` 才連網，只讀"), ("有查詢失敗時", "全部成功才換掉快照"),
                              ("沒有網路時", "`snapshot import`"), ("寫入 GitHub", "只印命令")):

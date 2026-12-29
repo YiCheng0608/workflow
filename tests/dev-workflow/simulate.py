@@ -187,7 +187,7 @@ fake.write_text(f"#!{sys.executable}\nimport json, os, sys\na = sys.argv[1:]\nd 
 fake.chmod(0o755)
 (box / 'gh.json').write_text(json.dumps({'issues': [issues[2]], 'prs': [], 'merged': [], 'runs': runs}))
 ge = {'DEVFLOW_TOOL_GH': str(fake), 'GH_DATA': str(box / 'gh.json')}
-D('抓快照並匯入', 'snapshot', 'fetch', e=ge, has=['沒有查 CI', 'issues 1、prs 0、merged 0、runs 0（未查完）'])
+D('抓快照並匯入', 'snapshot', 'fetch', e=ge, has='issues 1、prs 0、merged 0、runs 1、')
 shot = home / 'app-data/logs/snapshot.json'
 old = shot.read_bytes()
 D('查詢失敗不換快照', 'snapshot', 'fetch', e={**ge, 'GH_FAIL': 'prs'}, code=2, has='HTTP 502')

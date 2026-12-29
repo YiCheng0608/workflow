@@ -16,12 +16,16 @@ import tempfile
 import time
 from pathlib import Path
 
-from .util import OK, REFUSED, SETUP, USAGE, DevflowError, epoch, iso, one_line, read_json, write_json
+from .util import OK, REFUSED, SETUP, USAGE, DevflowError, epoch, iso, locked, one_line, read_json, write_json
 
 FILE = "snapshot.json"
 LIMITS = {"issues": 200, "prs": 100, "merged": 50, "runs": 50, "board": 200}
 COMMENT_PAGE = 100
+FUTURE_SECONDS = 60  # 快照時間比現在晚多少以內還當成時鐘誤差
 FETCH_SECONDS = 120  # 整批查詢的時限
+NO_WORKFLOW = "could not find any workflows"  # gh run list 找不到那個 workflow 時的訊息
+_SECRETS = ((re.compile(r"(?i)authorization:\s*(?:\w+\s+)?\S+|bearer\s+\S+|gh[a-z]_[\w.-]+|github_pat_[\w.-]+|[0-9a-f]{40,}"), "<遮蔽>"),
+            (re.compile(r"://[^/\s]+@"), "://<遮蔽>@"))
 ISSUE_FIELDS = "number,title,state,url,body,labels,milestone,comments"
 PR_FIELDS = ("number,title,state,url,body,labels,headRefName,headRefOid,baseRefName,isDraft,"
              "mergeStateStatus,statusCheckRollup,mergeCommit,mergedAt,comments")
@@ -139,14 +143,24 @@ def _stop(proc: subprocess.Popen) -> None:
 
 
 def _said(file) -> str:
+    """gh 的錯誤訊息，像權杖或帳密的字遮掉。"""
     file.seek(0)
     text = file.read().decode("utf-8", "replace")
-    return one_line(re.sub(r"gh[a-z]_\w+|github_pat_\w+", "<權杖>", text), 300)
+    for pattern, shown in _SECRETS:
+        text = pattern.sub(shown, text)
+    return one_line(text, 300)
 
 
-def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> list:
-    """同時跑每個查詢，依序回傳 JSON；有一個不成就收掉其餘的並丟 DevflowError。不經 shell，輸出不落地成有名字的檔。"""
-    gh, env, jobs = p.tool("gh"), _gh_env(p), []
+def _branch(argv: list[str]) -> str:
+    return argv[argv.index("--branch") + 1]
+
+
+def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> tuple[list, set[int]]:
+    """同時跑每個查詢，回傳（依序的 JSON, 還沒有 CI 的是第幾個）；其他任何一個不成就收掉其餘的並丟 DevflowError。
+    不經 shell，輸出不落地成有名字的檔。"""
+    from . import dispatch  # dispatch 也用這個模組
+
+    gh, env, jobs, absent = p.tool("gh"), _gh_env(p), [], set()
     try:
         for key, argv in todo:
             out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
@@ -162,9 +176,14 @@ def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> list:
         while True:
             codes = [proc.poll() for _, proc, _, _ in jobs]
             bad = {}  # 同一個原因只印一次
-            for (name, _, _, err), code in zip(jobs, codes):
-                if code:
-                    bad.setdefault(f"exit {code}，{_said(err) or '沒有訊息'}", []).append(name)
+            for i, ((name, _, _, err), code) in enumerate(zip(jobs, codes)):
+                if code and i not in absent:
+                    said = _said(err)
+                    # gh 說找不到，本機剛 fetch 的那個分支也確定沒有 workflow 檔：還沒有 CI，不是查詢失敗
+                    if todo[i][0] == "runs" and NO_WORKFLOW in said and dispatch._no_workflows(p, _branch(todo[i][1])):
+                        absent.add(i)
+                    else:
+                        bad.setdefault(f"exit {code}，{said or '沒有訊息'}", []).append(name)
             if bad:
                 raise DevflowError("查詢失敗：" + "；".join(f"{'、'.join(names)}：{why}" for why, names in bad.items()), SETUP)
             if None not in codes:
@@ -174,13 +193,16 @@ def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> list:
                 raise DevflowError(f"查詢超過 {seconds:g} 秒沒有結束：{late}", SETUP)
             time.sleep(0.05)
         values = []
-        for name, _, out, _ in jobs:
+        for i, (name, _, out, _) in enumerate(jobs):
+            if i in absent:
+                values.append(None)
+                continue
             out.seek(0)
             try:
                 values.append(json.loads(out.read().decode("utf-8-sig")))
             except ValueError:
                 raise DevflowError(f"{name} 的輸出不是有效的 JSON", SETUP) from None
-        return values
+        return values, absent
     finally:
         for _, proc, out, err in jobs:
             _stop(proc)
@@ -190,25 +212,36 @@ def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> list:
 
 def fetch(p, now: float, seconds: float = FETCH_SECONDS) -> tuple[dict, list[str]]:
     """連網跑 commands(p) 的唯讀查詢，回傳（快照, 說明）；不寫檔。now 是開始查詢的時間，也是快照的取得時間。
-    任何一個查詢不成就丟 DevflowError。"""
-    from . import dispatch  # dispatch 也用這個模組
-
-    todo, notes = queries(p), []
-    if all(dispatch._no_workflows(p, branch) for branch in _branches(p)):
-        todo = [(key, argv) for key, argv in todo if key != "runs"]
-        notes.append(f"{'、'.join(_branches(p))} 還沒有 workflow 檔，沒有查 CI")
-    values, threads = {}, []
-    for (key, _), value in zip(todo, _run_all(p, todo, seconds)):
-        if key == "threads":
+    每個查詢都會跑；確定還沒有 workflow 檔的分支沒有 CI 可查，runs 標未查完，其他不成的一律丟 DevflowError。"""
+    todo, notes, values, threads = queries(p), [], {}, []
+    found, absent = _run_all(p, todo, seconds)
+    for i, ((key, argv), value) in enumerate(zip(todo, found)):
+        if i in absent:
+            notes.append(f"{_branch(argv)} 還沒有 workflow 檔，沒有 CI 可查")
+        elif key == "threads":
             threads.append(value)
         elif key == "runs":
             values.setdefault(key, []).append(value)
         else:
             values[key] = value
     try:
-        return assemble(values, threads, now), notes
+        snap = assemble(values, threads, now)
     except DevflowError as e:
         raise DevflowError(f"gh 的輸出不對：{e}", SETUP) from None
+    if absent:
+        snap["complete"]["runs"] = False
+    return snap, notes
+
+
+def newer(path: Path, at: float, now: float) -> str:
+    """path 那份快照比 at 新時是它的取得時間，不然是 ""。讀不懂的、時間在未來而不能用的不算。"""
+    try:
+        doc = read_json(path, "快照") if path.is_file() else None
+    except DevflowError:
+        return ""
+    text = doc.get("fetched_at") if isinstance(doc, dict) else None
+    there = epoch(text)
+    return text if there is not None and at < there <= now + FUTURE_SECONDS else ""
 
 
 class Snapshot:
@@ -220,7 +253,7 @@ class Snapshot:
             self.problem = "沒有快照（先跑 snapshot fetch；沒有網路時用 snapshot commands 與 snapshot import）"
         elif self.at is None:
             self.problem = "快照沒有時間"
-        elif self.age < -60:
+        elif self.age < -FUTURE_SECONDS:
             self.problem = f"快照時間在未來：{self.doc['fetched_at']}"
         elif self.age > max_age_minutes * 60:
             self.problem = f"快照是 {int(self.age // 60)} 分鐘前的，超過 {max_age_minutes} 分鐘"
@@ -286,7 +319,11 @@ def cmd_commands(args) -> int:
 
 
 def _save(p, logs: Path, snap: dict, now: float) -> int:
-    write_json(logs / FILE, snap)
+    try:
+        write_json(logs / FILE, snap)
+    except OSError as e:
+        raise DevflowError(f"寫不進 {logs / FILE}（{e.strerror or type(e).__name__}）。快照沒有更新。"
+                           "在代理的沙箱裡時跑 devflow.py preflight 看要開放哪些位置", SETUP) from None
     state = Snapshot(snap, now, p["snapshot_max_age_minutes"])
     print(f"快照 {snap['fetched_at']}：" + "、".join(
         f"{k} {len(snap[k])}{'' if state.complete(k) else '（未查完）'}" for k in LIMITS if k != "board" or p["project_number"] or snap[k])
@@ -300,18 +337,30 @@ def _save(p, logs: Path, snap: dict, now: float) -> int:
 def cmd_fetch(args) -> int:
     if not 0 < args.timeout < float("inf"):
         raise DevflowError("--timeout 要是正的秒數", USAGE)
+    began = time.time()
     p = args.p()
     logs = p.claim()
-    # 被外面中止時也要走到收掉子程序的那一步
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    for name in ("SIGTERM", "SIGHUP"):  # 被外面中止時也要走到收掉子程序的那一步
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:  # nohup 忽略的照舊忽略
+            signal.signal(number, lambda got, _: sys.exit(128 + got))
     try:
         snap, notes = fetch(p, args.now, args.timeout)
     except DevflowError as e:
-        hint = "主線還沒有 workflow 檔時，先跑一次完整的 git fetch 再試。" if str(e).startswith("查詢失敗：runs（") else ""
+        hint = "主線還沒有 workflow 檔時，先跑一次完整的 git fetch 再試。" if NO_WORKFLOW in str(e) else ""
         raise DevflowError(f"{e}\n快照沒有更新。{hint}沒有網路時改在別處跑 snapshot commands 印的命令，再用 snapshot import 匯入", e.code) from None
     for line in notes:
         print(line)
-    return _save(p, logs, snap, args.now)
+    try:
+        with locked(logs, "snapshot"):  # 同時跑的 fetch 依序比對再寫，較舊的不蓋掉較新的
+            if at := newer(logs / FILE, epoch(snap["fetched_at"]), args.now + time.time() - began):
+                print(f"現有的快照較新（{at}），這次 {snap['fetched_at']} 開始抓的沒有寫入")
+                return OK
+            return _save(p, logs, snap, args.now)
+    except BrokenPipeError:
+        raise
+    except OSError as e:
+        raise DevflowError(f"寫不進 {logs}（{e.strerror or type(e).__name__}）。快照沒有更新", SETUP) from None
 
 
 def cmd_import(args) -> int:
