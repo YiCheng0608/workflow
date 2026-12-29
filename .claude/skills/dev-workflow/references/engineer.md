@@ -1,6 +1,6 @@
 # 工程師
 
-1. 讀任務檔與 Issue 本文，在 Issue 留 `回報：開工`：session、branch、HEAD、任務檔路徑、Issue 連結與 AC 數。
+1. 讀任務檔與 Issue 本文，在 Issue 留 `回報：開工`：session、branch、HEAD（`D whoami` 印這三項）、任務檔路徑、Issue 連結與 AC 數。
 2. 只改白名單裡的檔。共用檔案有別的任務在改，或要超出範圍，先留 `提問：`（問題、選項、建議、卡住什麼）。留言用 `D comment <號> --role engineer --body-file <檔>`。
 3. worktree 外的暫存放 `<task_root>/t<issue>/`（`D doctor` 的 `tasks`），不放 `task/` 裡。容器的 compose project 用 `task-<issue>`；不跑任何 prune。
 4. 跑任務檔列的本機檢查，全過才開 PR。照 [PR 模板](../assets/templates/pull-request.md)填，開之前跑 `D pr-check --base <目標分支> --body-file <檔> --labels <label>`；CI 用同一個命令。

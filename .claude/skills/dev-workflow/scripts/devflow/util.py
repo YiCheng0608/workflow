@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -105,6 +106,21 @@ def write_atomic(path: Path, text: str) -> None:
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+def unwritable(folder: Path) -> str:
+    """寫不進去的原因；"" 是可寫。真的建一個暫存檔再刪掉，因為沙箱的限制不會反映在權限位元。
+    folder 還不存在時看最近的上層。"""
+    place = Path(folder)
+    try:
+        while not place.is_dir() and place.parent != place:
+            place = place.parent
+        fd, name = tempfile.mkstemp(prefix=".devflow-probe-", dir=place)
+        os.close(fd)
+        os.unlink(name)
+    except OSError as e:
+        return e.strerror or type(e).__name__
+    return ""
 
 
 def write_json(path: Path, value) -> None:

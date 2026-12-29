@@ -36,7 +36,7 @@
 | `review：` | 統籌、獨立審查 | 有必修就修 |
 | `統籌承諾：` | 統籌 | 日後兌現 |
 
-一則只放一種。先留言，再讀對方畫面（`orca terminal read --screen --json`），用 `D notify --url <留言連結>` 取得短訊命令；短訊只有連結，內容以留言為準。
+一則只放一種。先留言，再讀對方畫面（orca 是 `orca terminal read --screen --json`，存成檔給 `--screen-file`），用 `D notify --url <留言連結> --terminal <handle>` 取得短訊命令；沒有 Orca 時它印要貼上的字，確認沒有確認框再貼。短訊只有連結，內容以留言為準。
 
 ## 承諾
 
@@ -52,7 +52,7 @@
 
 條件：patrol 印 exit 10、自己發現回答對不上 Issue 與文件，或使用者要求。
 
-1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令開新 session。
+1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
 2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。
 3. 新統籌讀舊畫面與沒送出的草稿，有使用者交代就補到治理單，再關掉舊 terminal。
 4. 沒接上：舊統籌 `D coordinator abort`。

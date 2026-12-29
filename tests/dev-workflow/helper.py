@@ -45,7 +45,8 @@ class Sandbox(unittest.TestCase):
         self.root = path
         self.git("init", "-q", "-b", branch)
         (path / "README.md").write_text("x\n", encoding="utf-8")
-        data = {"name": name, "project_id": f"id-{name}", "github_repo": f"o/{name}", **(config or {})}
+        data = {"name": name, "project_id": f"id-{name}", "github_repo": f"o/{name}",
+                "review": {"product_paths": ["src/"], "high_risk_paths": ["ops/"]}, **(config or {})}
         (path / ".devflow").mkdir()
         (path / ".devflow" / "workflow.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self.git("add", "-A")

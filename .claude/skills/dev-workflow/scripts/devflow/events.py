@@ -104,11 +104,14 @@ def pr_events(p, snap, before: list[int]) -> list[dict]:
 
 
 def session_events(p, logs, now: float) -> list[dict]:
-    out = []
+    out, trees = [], slots.tasks(p)
     waiting = p["monitor"]["engineer_waiting_minutes"] * 60
     blocked = p["monitor"]["prompt_blocked_minutes"] * 60
     for path in sorted((logs / "sessions").glob("*.json")):
         doc = read_json(path, "session 狀態")
+        closed = logs / "closed" / f"{doc.get('issue')}.json"
+        if doc.get("issue") not in trees and closed.is_file() and not read_json(closed, "結案紀錄").get("error"):
+            continue  # 已結案、worktree 也不在：沒有成果要查
         at, key = epoch(doc.get("at")) or now, f"{doc.get('session_id')}:{doc.get('at')}"
         ref = f"#{doc.get('issue')}"
         if doc["state"] == "stopped" and not doc.get("commented") and now - at >= waiting:
@@ -183,8 +186,9 @@ def cmd_poll(args) -> int:
     print(f"新事件 {len(new)}、未處理 {len(pending)}、還沒通知 {len(left)}")
     if wake and beat:
         print("喚醒統籌：先讀畫面，沒有確認框才送，送完跑 events woke")
-        print(shlex.join(["orca", "terminal", "read", "--terminal", beat["terminal_handle"], "--screen", "--json"]))
-        print(shlex.join(talk.send_command(beat["terminal_handle"], p.text("wake_notice").format(count=len(pending)))))
+        if talk.on_orca(p):
+            print(shlex.join(["orca", "terminal", "read", "--terminal", beat["terminal_handle"], "--screen", "--json"]))
+        print(talk.delivery(p, beat["terminal_handle"], p.text("wake_notice").format(count=len(pending))))
     first = min((epoch(e["detected_at"]) for e in pending), default=args.now)
     if args.now - first >= p["monitor"]["stale_minutes"] * 60 and (not beat or epoch(beat["written_at"]) < first):
         print(f"待使用者：請開統籌。{len(pending)} 個事件最早在 {iso(first)}，統籌之後沒有處理")

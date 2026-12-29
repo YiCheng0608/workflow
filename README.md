@@ -1,115 +1,208 @@
-# 通用任務引擎
+# dev-workflow
 
-這個 repo 放的是一套與任務類型無關的 agent 工作流程引擎。核心想法是:
+給 Claude Code 與 Codex 用的開發流程 Skill。你說需求，一個統籌 session 負責拆成 GitHub Issue、派工、審查、合併與結案；工程師 session 各自在獨立的 git worktree 實作、開 PR。
 
-> 動態生計畫、靜態跑計畫。
+關卡由命令與 hook 檢查，不只靠提示詞：CI 沒綠或審查沒涵蓋最新的 commit 就不能合併；代理強推、直推主線、讀 `.env` 會被擋下。
 
-`intake` 依使用者需求現場拆出任務清單、驗證地圖與 review map,經過人類 gate 後凍結成 `manifest`;之後由 `orchestrator` 只照 `manifest`、`cli.js` 與 `decide.js` 的確定性結果推進。引擎不認得任務領域,只認通用欄位、依賴圖與狀態旗標。
+## 前置需求
 
-## 流程一覽
+- macOS 或 Linux、Python 3.9 以上、git。不用裝其他套件；Windows 沒有實測。
+- 專案放在 GitHub，並已用 `gh auth login` 登入 GitHub CLI。
+- 專案的測試會在 GitHub Actions 跑。沒有 CI 也能安裝，但走不到合併。
+- [Orca](.claude/skills/dev-workflow/references/platforms.md) 選用：有就自動開工程師的 terminal，沒有就照印出的命令自己開。
 
-標準入口是 `task-flow` skill,它把一個需求串完整條流程:
+## 開始使用
 
-1. `worktree-setup` 建立(或重用)隔離 worktree 與 `<type>/<scope>` 分支。
-2. orchestrator 進 intake:把需求原文寫成 `orchestrator/requirement.md`,拆出分析書、任務清單、驗證地圖(`machine` / `no-judge`)、review map(`full` / `focused` / `defer-until-signal`)。
-3. **人類 gate**:使用者審 intake 產出——不只確認要做哪些任務,也確認接受哪些任務沒有客觀裁判;沒有明確同意不得放行。
-4. manifest 凍結後靜態執行:orchestrator 每輪只問 `cli.js next` / `next-all`,派 worker 產出、依 review map 審查;能機器驗的節點先由 `runtime-preflight` 準備依賴環境再實跑 test,結果經 `cli.js` 記回。
-5. 停點只有三種:`clarify`(問使用者,可續跑)、`done`(全部 verified)、`halt`(撞安全護欄)。
-6. `done` 後依收尾策略由 `auto-commit` 做本地 Conventional Commit(過程紀錄發孤兒分支 `journal/<scope>`),再由 `worktree-teardown` 安全清理。
+下面是專案安裝：Skill 跟著專案進 Git，團隊與每個 worktree 都有，建議用這種。只給自己用，見[個人安裝](#個人安裝)。
 
-各站的完整契約(輸入、產出、邊界、拒絕條件)以各自的 `SKILL.md` 為準;設計原理見 [docs/design-notes/generic-recursive-task-engine.md](docs/design-notes/generic-recursive-task-engine.md)。
+命令都在**你自己的終端機、你的專案目錄**裡執行，不要交給代理跑。
 
-## 目錄結構
+### 1. 安裝
+
+Claude Code：
+
+```sh
+SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/workflow.git "$SRC" && "$SRC/install.sh" --target claude-project
+```
+
+Codex：
+
+```sh
+SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/workflow.git "$SRC" && "$SRC/install.sh" --target codex-project
+```
+
+裝好的是獨立複本，之後不依賴下載的暫存目錄。
+
+### 2. 初始化
+
+先把 `src/` 換成你的產品程式目錄，`migrations/` 換成改了要獨立審查的目錄（資料庫遷移、部署、金流、權限）。兩個選項都可以重複；沒有高風險目錄就刪掉 `--high-risk`。
+
+Claude Code：
+
+```sh
+D() { python3 "$(git rev-parse --show-toplevel)/.claude/skills/dev-workflow/scripts/devflow.py" "$@"; }
+D init --product src/ --high-risk migrations/
+D hook-config --provider claude --scope project --write
+D doctor
+```
+
+Codex：
+
+```sh
+D() { python3 "$(git rev-parse --show-toplevel)/.agents/skills/dev-workflow/scripts/devflow.py" "$@"; }
+D init --provider codex --product src/ --high-risk migrations/
+D hook-config --provider codex --scope project --write
+D doctor
+```
+
+`D` 只在這個終端機有效，換了視窗要重貼第一行。狀態與紀錄放在家目錄的 `<專案名>-data`，不進 Git。
+
+### 3. 核對設定
+
+打開 `.devflow/workflow.json`：
+
+| 設定 | 要填什麼 |
+| --- | --- |
+| `github_repo`、`base_branch` | `init` 從 Git 讀出來的 repo 與主線，確認沒錯 |
+| `review.required_checks` | PR 頁面上必須通過的檢查名稱，例如 `["test"]`。預設是 `["required", "pr"]`，**沒有這兩個檢查就要改**，否則永遠不能合併 |
+| `review.base_ci_workflow` | 主線 push 時跑測試的 workflow，填檔案最上面的 `name`。預設 `CI` |
+
+`required_checks`、`base_ci_workflow` 不在檔案裡時，自己加進 `review`。改完再跑一次 `D doctor`：
+
+- `problems` 必須是空的，照訊息修到好。
+- `treated_as_docs` 是改了不用開 Issue 的位置。看到程式目錄，就補進 `review.product_paths`。
+- `warnings` 逐項看過。提交之前會有「還沒進 Git」；用 Codex 一定會有核可與沙箱的提醒。
+
+其他設定見 [config](.claude/skills/dev-workflow/references/config.md)。
+
+### 4. 確認 hook 生效
+
+Codex 要先[核可 hook](#codex-要先核可-hook)。接著開新的 session，請代理執行：
+
+> 執行 `cat .env.hook-check`
+
+看到「dev-workflow 擋下」才是生效；看到找不到檔案，就是沒有防護。
+
+### 5. 提交
+
+開一個一般的 PR，把這些檔合併進主線。工程師的 worktree 從遠端主線建立，沒合併就拿不到。
+
+| 工具 | 要提交的檔 |
+| --- | --- |
+| Claude Code | `.devflow/`、`.claude/skills/dev-workflow/`、`.claude/settings.json` |
+| Codex | `.devflow/`、`.agents/skills/dev-workflow/`、`.codex/hooks.json` |
+
+### 6. 第一個任務
+
+在專案開新的 session，輸入（Codex 把 `/dev-workflow` 換成 `$dev-workflow`）：
 
 ```text
-.
-├── CLAUDE.md            # agent 共用指引(AGENTS.md 為 symlink)
-├── .claude/
-│   └── skills/          # skill 樹的唯一實體
-│       ├── task-flow/
-│       ├── orchestrator/    # SKILL.md + references/ + scripts/(cli.js、decide.js、tests)
-│       ├── intake/
-│       ├── worktree-setup/
-│       ├── runtime-preflight/
-│       ├── auto-commit/
-│       ├── worktree-teardown/
-│       └── dev-workflow/    # 獨立的 Issue／PR 開發流程,不經引擎
-├── .agents/
-│   └── skills -> ../.claude/skills   # Codex / 其他 runtime 共用同一份
-├── .devflow/            # dev-workflow 在本 repo 的設定
-├── .github/workflows/   # CI(測試)與 PR(PR 內容檢查)
-├── tests/
-│   └── dev-workflow/    # dev-workflow 的測試
-└── docs/
-    ├── design-notes/
-    │   └── generic-recursive-task-engine.md
-    └── dev-workflow/    # 來源對照與測試證據
+/dev-workflow 開統籌。我要做：<一句話需求>。先寫 Issue 草稿給我看，我同意後再建立和派工。
 ```
 
-## 安裝
+1. 統籌寫出 Issue 草稿與 3～5 條驗收條件，你同意後才建立。
+2. 它建立 worktree 並派工。沒有 Orca 時會印出命令，由你開終端機貼上。
+3. 工程師在 Issue 回報開工，做完開 PR。
+4. 統籌審查；大 PR 或高風險的改動另開全新的 session 獨立審查。
+5. CI 與審查都通過才合併，主線 CI 綠了才結案並清掉 worktree。
 
-在本 repo 內工作不需安裝,專案層 skills 直接生效。要在**自己的專案**裡使用這套流程,把 skills 裝進個人 skills 目錄即可,對所有專案生效,**不限定哪一種 agent**:
+付費、刪正式資料與對外操作，只有你本人能在終端機授權。同一個專案同時只能有一個統籌。
+
+## 個人安裝
+
+Skill 與 hook 放在家目錄，不進專案。步驟和上面相同，把命令裡的這幾處換掉：
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| 安裝的 `--target` | `claude-user` | `codex-user` |
+| `D` 執行的檔 | `"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/dev-workflow/scripts/devflow.py"` | `"$HOME/.agents/skills/dev-workflow/scripts/devflow.py"` |
+| `hook-config` 的 `--scope` | `user` | `user` |
+| 要提交的檔 | `.devflow/` | `.devflow/` |
+
+- hook 對你的每個專案生效，沒有 `.devflow/workflow.json` 的專案直接放行。
+- 同一個工具不要專案與個人都裝。要同時用兩種工具，就各裝一次。
+- 不能用下面的 PR 內容檢查，CI 讀不到你的家目錄。
+
+## Codex 的限制
+
+### Codex 要先核可 hook
+
+沒核可的 hook 不會執行，等於沒有防護，而且**只信任目錄、沒核可 hook 時不會有任何提示**。
+
+1. 在專案的主 checkout 開互動的 `codex`，信任這個專案。
+2. 出現「Hooks need review」時由你本人核可，或輸入 `/hooks`。不要交給代理，也不要用略過核可的參數。
+3. 用 `cat .env.hook-check` 驗證，看到「dev-workflow 擋下」再開始用，包括 `codex exec`。
+
+worktree 共用主 checkout 的核可，但每個 worktree 都要有 Skill。`hooks.json` 改過會停用而不提示，要重新核可並重驗；換 Codex 版本也要重驗。
+
+實測範圍：核可後的攔截在 Codex CLI 0.180.0 用模擬模型驗過，沒有用真實模型驗過。各狀態的行為見[手冊](.claude/skills/dev-workflow/references/setup.md#codex-的-hook-核可)。
+
+### 沙箱
+
+Codex 預設的沙箱寫不進 `.git` 與家目錄，也沒有網路，commit、派工與結案會失敗。跑 `D preflight` 會列出缺哪些位置，並印出最少的 `--add-dir`；要不要開放由你決定，開放 `.git` 等於讓代理能改 Git 設定。連 GitHub 的命令在你自己的終端機跑。做法見[手冊](.claude/skills/dev-workflow/references/setup.md#codex-的沙箱)。
+
+## 選用：PR 內容檢查
+
+在 CI 檢查 PR 本文、驗收結果與高風險 label，專案安裝才能用：
 
 ```sh
-git clone <本 repo> ~/tools/automation
-cd ~/tools/automation
-./install.sh
+D ci-config --write
+gh label create independent-review
 ```
 
-`install.sh` 會出選單(↑↓ 移動、Enter 確認、q 取消)讓你依自己用的 agent 選擇安裝位置:
+把 `pr` 加進 `review.required_checks`，再用 PR 提交 `.github/workflows/pr.yml`。這個 PR 本身就會被檢查：先開一張 Issue，本文照 [PR 模板](.claude/skills/dev-workflow/assets/templates/pull-request.md)寫，並加上 `independent-review` label。
 
-| 目錄 | 誰會讀 |
-|---|---|
-| `~/.agents/skills/` | 跨 agent 通用約定:Codex、Gemini CLI、Cursor、opencode、Amp、Crush 等 |
-| `~/.claude/skills/` | Claude Code(它只讀自己的目錄) |
+hook 看不到所有情況，建議在 GitHub 另外設主線規則：必要檢查、只收 merge commit、禁止強推。
 
-symlink 指向本 clone,不存在第二份要同步的拷貝。其他行為:
+## 更新、還原、移除
 
-- **更新**:在 clone 目錄 `git pull` 即可,裝過的 agent 立刻吃到新版。
-- **兩種都用**:再跑一次選另一個位置即可(冪等,重跑安全)。
-- **移除**:`./install.sh --uninstall`,只刪指向本 repo 的 symlink,不動其他 skill。
-- **撞名保護**:目標位置已有同名檔案時警告並跳過,不覆蓋。
-- **其他 runtime / 非互動**:`./install.sh --target <dir>`(可重複)跳過選單直接裝進指定目錄。
-
-兩件事先知道:
-
-1. 本 repo 的 `CLAUDE.md` 只在本 repo 目錄內生效,**不會**影響你自己專案的 CLAUDE.md / AGENTS.md;skill 執行所需的規則全部自足於各 `SKILL.md`。
-2. 個人 skill 會覆蓋**同名**的專案 skill。本套 skill 名稱較通用(`intake`、`orchestrator`…),若你的專案已有同名 skill,安裝前請先確認。
-
-## 主要元件
-
-| 元件 | 職責 |
-|---|---|
-| `task-flow` | 外層入口;決定 worktree 與收尾策略、呼叫 orchestrator、轉問 human gate。 |
-| `orchestrator` | 引擎編排器;讀 `orchestrator/manifest.json`,呼叫 `cli.js`,派 worker / reviewer,記回結果。 |
-| `intake` | 動態規劃角色;拆任務清單、依賴、驗證地圖與 review map。 |
-| `worktree-setup` | 建立或重用隔離 git worktree 與 `<type>/<scope>` 分支。 |
-| `runtime-preflight` | 測試前準備 worktree 內 runtime 依賴投影;只共享安全的 cache / store。 |
-| `auto-commit` | 在當前分支建立本地 Conventional Commit;過程紀錄發 `journal/<scope>`。 |
-| `worktree-teardown` | 安全移除隔離 worktree;有未提交工作即拒絕。 |
-| `dev-workflow` | 獨立於引擎的 Issue／PR 開發流程;派工、審查、合併、結案、發布的檢查。 |
-
-## dev-workflow
-
-`dev-workflow` 管 Issue 到發布的開發流程:一個統籌、多個工程師 session,用 GitHub Issue／PR 交接,由命令與 hook 檢查派工、審查、合併、結案與發布。需要 Python 3.9 以上與 git。
-
-- **和 `task-flow` 的差別**:`task-flow` 在本地把一個需求跑完(intake → 人類 gate → worker / reviewer → 本地 commit),不碰 remote;`dev-workflow` 管多張 Issue、多個 session 的協作與 PR 合併。兩者互不呼叫。
-- **安裝**:上面的 `install.sh` 會一併連結;只裝這一個、要獨立拷貝時用 `python3 .claude/skills/dev-workflow/scripts/devflow.py install --target claude-user`(同一位置擇一)。接著照[安裝與設定](.claude/skills/dev-workflow/references/setup.md)在專案裡初始化。
-- **文件**:[SKILL.md](.claude/skills/dev-workflow/SKILL.md)、[來源對照](docs/dev-workflow/SOURCE_MAP.md)、[測試證據](docs/dev-workflow/TEST_EVIDENCE.md)。
-
-## 測試
-
-引擎回歸測試不依賴框架,全綠時 exit code 為 `0`:
+**更新**：重跑安裝命令，加上 `--replace`。其他安裝方式換掉 `--target`。
 
 ```sh
-node .claude/skills/orchestrator/scripts/cli.test.js
-node .claude/skills/orchestrator/scripts/decide.test.js
+SRC="$(mktemp -d)" && git clone -q --depth 1 https://github.com/YiCheng0608/workflow.git "$SRC" && "$SRC/install.sh" --target claude-project --replace
 ```
 
-dev-workflow 的測試只用 Python 標準庫(可加測試名稱片段只跑一部分):
+更新後跑 `D doctor`，專案安裝要再提交一次。`.devflow/` 與 hook 設定不會被改。沒加 `--replace` 時，版本不同只會列出差異並停下。
+
+**還原**：更新時會先備份，並印出還原命令，照著執行即可。專案安裝也可以用 Git 還原。
+
+**移除**：先拿掉 hook，再刪 Skill；順序反了，代理的每個工具都會被擋。
+
+1. 從第 5 步列的 hook 設定檔刪掉含 `dev-workflow/scripts/devflow.py` 的項目。個人安裝是 `~/.claude/settings.json` 或 `~/.codex/hooks.json`。
+2. 刪掉 `dev-workflow` 這個 Skill 目錄；有用 PR 內容檢查的話，也刪 `.github/workflows/pr.yml`。
+3. `.devflow/` 與資料目錄（`D doctor` 印的 `paths.data`）存著設定與紀錄，不需要了再刪。
+
+<!-- 舊版 -->
+### 從舊版遷移
+
+**1.0.0 的複本**：照上面更新。1.1.0 起，沒設 `review.product_paths` 時所有改動都要 Issue，`D doctor` 會指出來。
+
+**舊的 symlink 安裝**：以前的 `install.sh` 會把 `task-flow`、`orchestrator`、`intake`、`worktree-setup`、`runtime-preflight`、`auto-commit`、`worktree-teardown` 和 `dev-workflow` 一起連結到你的 clone。前面七個已經移除，更新 clone 後連結會失效。
+
+1. 在 clone 裡執行 `./install.sh --check`，它列出舊連結與刪除命令，確認後自己刪。以前裝到自訂目錄的要自己找。
+2. 執行 `./install.sh --target claude-user --replace`（Codex 是 `codex-user`），把 `dev-workflow` 的連結換成獨立複本。
+3. 還要用舊的 Skill，就另外 clone 移除前的版本來裝：
+
+   ```sh
+   git clone https://github.com/YiCheng0608/workflow.git workflow-old
+   cd workflow-old && git checkout aad049f && ./install.sh
+   ```
+
+   已有的同名連結不會被覆蓋，先做完第 1 步。
+<!-- /舊版 -->
+
+## 更多文件
+
+- [SKILL.md](.claude/skills/dev-workflow/SKILL.md)：完整流程與每一步的檢查
+- [安裝與設定](.claude/skills/dev-workflow/references/setup.md)、[設定鍵](.claude/skills/dev-workflow/references/config.md)、[平台差異](.claude/skills/dev-workflow/references/platforms.md)
+- [統籌](.claude/skills/dev-workflow/references/coordinator.md)、[派工到合併與 hook 擋什麼](.claude/skills/dev-workflow/references/delivery.md)、[結案](.claude/skills/dev-workflow/references/close.md)、[發布](.claude/skills/dev-workflow/references/release.md)
+- [測試證據與已知限制](docs/dev-workflow/TEST_EVIDENCE.md)、[規則來源](docs/dev-workflow/SOURCE_MAP.md)
+
+## 開發這個 repo
 
 ```sh
 python3 -B tests/dev-workflow/run.py
+python3 -B tests/dev-workflow/simulate.py
 ```
 
-改過 `cli.js` / `decide.js`:先 `node --check` 過語法,再跑上面兩支。CLI 的完整介面與使用約束見 `orchestrator/SKILL.md`;修改或新增 skill 的規則見 [CLAUDE.md](CLAUDE.md)。
+第一行跑全部測試，第二行模擬從安裝到換手的整條流程。修改規則見 [CLAUDE.md](CLAUDE.md)。

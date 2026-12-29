@@ -16,7 +16,8 @@
       ".claude/settings.json",
       ".codex/hooks.json",
       ".claude/skills/dev-workflow/scripts/",
-      ".claude/skills/dev-workflow/assets/"
+      ".claude/skills/dev-workflow/assets/",
+      "install.sh"
     ],
     "product_paths": [
       ".claude/skills/",

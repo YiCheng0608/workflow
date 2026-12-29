@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import time
+import unittest
 
 from flow import AC3, Flow, body
 
@@ -210,7 +211,7 @@ class Dispatch(Flow):
         self.dispatch()
         args = ("dispatch-send", 5, "--task-file", self.task_file(), "--terminal", "term_e", "--screen-file")
         self.cli(*args, self.write("s.json", self.PROMPT), code=1)
-        self.assertIn("--wait-submit 30", self.cli(*args, self.write("s.json", self.SCREEN)))
+        self.assertIn("再貼上：請讀取任務檔", self.cli(*args, self.write("s.json", self.SCREEN)))
 
     def test_recover_lists_what_was_saved(self):
         self.dispatch()
@@ -696,6 +697,30 @@ class Close(Flow):
         self.assertIn("docker compose -p task-5 down --volumes", out)
         self.assertIn("記憶：`a.md` 刪掉", out)
         self.assertIn("可以結案；會刪：無", self.close())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root 不受權限位元限制")
+    def test_an_unwritable_place_stops_apply_before_anything_goes(self):
+        """每個要寫的位置各鎖一次：先拒絕（1），不是刪到一半（3）。"""
+        temp = self.home / "t5"
+        temp.mkdir()
+        (temp / "x").write_text("x", encoding="utf-8")
+        self.snap()
+        for folder in (self.root / ".git", self.tree().parent, self.home):
+            with self.subTest(folder.name):
+                folder.chmod(0o500)
+                try:
+                    self.assertIn("--apply 會拒絕", self.cli("close", 5))
+                    self.cli("close", 5, "--apply", code=1)
+                finally:
+                    folder.chmod(0o700)
+                self.assertIn("什麼都沒刪", self.err)
+                self.assertIn(f"{folder} 寫不進去", self.err)
+                self.assertTrue((self.tree() / "src" / "a.py").exists())
+                self.assertNotEqual(self.git("branch", "--list", "task/5-fix"), "")
+                self.assertTrue((temp / "x").exists())
+                self.assertFalse((self.logs / "closed" / "5.json").exists())
+        self.cli("close", 5, "--apply")
+        self.assertFalse(self.tree().exists() or temp.exists())
 
     def test_red_main_line_cannot_be_closed(self):
         self.gh["runs"].append(self.run_row(3, self.merged, "failure"))

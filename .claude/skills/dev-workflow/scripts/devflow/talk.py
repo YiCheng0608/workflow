@@ -7,7 +7,7 @@ import re
 import shlex
 from pathlib import Path
 
-from . import coordinator, snapshot
+from . import coordinator, slots, snapshot
 from .util import OK, REFUSED, SETUP, USAGE, DevflowError, by_hand, epoch, first_line, read_text, remind, write_atomic
 
 KINDS = ("question", "decision", "report", "review", "promise", "first_time")
@@ -122,6 +122,37 @@ def send_command(terminal: str, text: str) -> list[str]:
     return ["orca", "terminal", "send", "--terminal", terminal, "--text", text, "--enter", "--wait-submit", "30", "--json"]
 
 
+def on_orca(p) -> bool:
+    return p["dispatch"]["backend"] == "orca"
+
+
+def delivery(p, terminal: str, text: str) -> str:
+    """把一行字送進 terminal 的做法：orca 是命令，其他由人貼上。"""
+    if on_orca(p):
+        return shlex.join(send_command(terminal, text))
+    return f"在 terminal {terminal or '（沒有登記）'} 看過畫面、沒有確認框，再貼上：{text}"
+
+
+def check_screen(p, path: str | None) -> str:
+    """送字前的畫面檢查；"" 才能送。orca 一定要給畫面檔，其他 backend 由貼的人看。"""
+    if not path:
+        if on_orca(p):
+            raise DevflowError("要 --screen-file：orca terminal read --screen --json 的輸出", USAGE)
+        return ""
+    return screen_problem(p, read_screen(path))
+
+
+def folder_number(p, args) -> int:
+    """留言檔放哪張單的暫存目錄：PR 用它分支上的單號，結案才清得到；看不出來就用 PR 號。"""
+    if args.where != "pr":
+        return args.number
+    pr = snapshot.load(p, args.now).thread(args.number) or {}
+    for name in (pr.get("headRefName"), slots.git(p, "branch", "--show-current", check=False)):
+        if m := re.match(r"task/(\d+)(?:-|$)", name or ""):
+            return int(m[1])
+    return args.number
+
+
 def cmd_comment(args) -> int:
     """檢查並產生留言檔；印出要跑的 gh 命令，不自己送。"""
     p = args.p()
@@ -153,7 +184,7 @@ def cmd_comment(args) -> int:
             body = f"{unmark(p, body)}\n\n{p['coordinator_mark']}"
     elif p["coordinator_mark"] in body:
         raise DevflowError("工程師與獨立 review 的留言不能帶統籌標記")
-    out = Path(args.out) if args.out else p.task_root / f"t{args.number}" / "comments" / f"{kind or 'other'}-{int(args.now)}.md"
+    out = Path(args.out) if args.out else p.task_root / f"t{folder_number(p, args)}" / "comments" / f"{kind or 'other'}-{int(args.now)}.md"
     write_atomic(out, body)
     remind(notes)
     print(shlex.join(["gh", args.where, "comment", str(args.number), "--repo", p["github_repo"], "--body-file", str(out)]))
@@ -165,9 +196,9 @@ def cmd_notify(args) -> int:
     p = args.p()
     with coordinator.acting(p, args):
         comment_url(p, args.url)
-        if problem := screen_problem(p, read_screen(args.screen_file)):
+        if problem := check_screen(p, args.screen_file):
             raise DevflowError(f"不送：{problem}", REFUSED)
-        print(shlex.join(send_command(args.terminal, p.text("comment_notice").format(url=args.url))))
+        print(delivery(p, args.terminal, p.text("comment_notice").format(url=args.url)))
     return OK
 
 
@@ -197,7 +228,7 @@ def register(sub) -> None:
     c = sub.add_parser("notify", help="留言後通知 terminal：只傳連結")
     c.add_argument("--url", required=True)
     c.add_argument("--terminal", required=True)
-    c.add_argument("--screen-file", required=True, help="orca terminal read --screen --json 的輸出")
+    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出；backend 是 orca 時必填")
     c.add_argument("--session")
     c.set_defaults(run=cmd_notify)
     sub.add_parser("questions", help="列出還沒有決定連到的提問").set_defaults(run=cmd_questions)

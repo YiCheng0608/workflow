@@ -542,10 +542,10 @@ class HookConfig(HookCase):
                 self.assertIn(f"--target {provider}-{scope}", self.err)
 
     def test_after_install_sh(self):
-        done = subprocess.run(["bash", str(SKILL.parents[2] / "install.sh"), "--target", str(self.home / ".agents" / "skills"),
-                               "--target", str(self.home / ".claude" / "skills")], env=self.env, capture_output=True, text=True, encoding="utf-8")
-        self.assertEqual(done.returncode, 0, done.stderr)
         for provider, folder in (("codex", "$HOME/.agents/skills/"), ("claude", "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/")):
+            done = subprocess.run(["bash", str(SKILL.parents[2] / "install.sh"), "--target", f"{provider}-user"],
+                                  env=self.env, capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual(done.returncode, 0, done.stderr)
             command = self.printed(provider, "user")
             self.assertIn(folder, command)
             self.works(command)

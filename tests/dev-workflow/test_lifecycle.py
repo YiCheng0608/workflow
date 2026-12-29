@@ -16,7 +16,7 @@ class Lifecycle(Flow):
 
     def project(self, name, path, branch, remote, source, config):
         base = {**self.BASE, "base_branch": branch, "remote": remote,
-                "review": {"product_paths": [source], "required_checks": ["required", "pr"]}, **config}
+                "review": {"product_paths": [source], "high_risk_paths": ["ops/"], "required_checks": ["required", "pr"]}, **config}
         self.repo(path, base, name=name, branch=branch, remote=remote)
         self.branch, self.remote, self.source = branch, remote, source
         self.gh = {"issues": [self.issue(5)], "prs": [], "merged": [], "runs": [self.run_row(1, self.git("rev-parse", "HEAD"), branch=branch)]}

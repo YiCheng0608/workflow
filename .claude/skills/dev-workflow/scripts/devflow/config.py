@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from . import paths
-from .util import REFUSED, SETUP, DevflowError, read_json, write_json, zone
+from .util import REFUSED, SETUP, DevflowError, read_json, run, write_json, zone
 
 OWNER_FILE = "project.json"
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -248,10 +248,46 @@ class Project:
         return hashlib.sha256(json.dumps(self.data, sort_keys=True).encode()).hexdigest()[:12]
 
 
-def init(root: Path, profile: str | None, name: str | None) -> list[str]:
+def gates(root: Path) -> list[str]:
+    """會放寬關卡的檔，改到就要獨立審查。路徑從 Git repo 根目錄寫，和 git diff 一樣。"""
+    inner = paths.inside_repo(root)
+    out = [".github/workflows/", *(inner + x for x in (f"{paths.CONFIG_DIR}/{paths.CONFIG}", ".claude/settings.json", ".codex/hooks.json"))]
+    for folder in (".claude/skills", ".agents/skills"):
+        if (root / folder / paths.SKILL_NAME).is_dir() and not (root / folder).is_symlink():
+            out += [f"{inner}{folder}/{paths.SKILL_NAME}/{x}/" for x in ("scripts", "assets")]
+    return out
+
+
+def tracked(root: Path, git: str) -> list[str]:
+    done = run([git, "ls-files", "-z", "--full-name"], cwd=root)
+    return [x for x in done.stdout.split("\0") if x] if not done.returncode else []
+
+
+def remote_facts(root: Path, git: str, remote: str | None = None) -> dict[str, str]:
+    """本機 Git 已知的 remote、github_repo、base_branch；看不出來的不放。不連網。"""
+    def ask(*args: str) -> str:
+        done = run([git, *args], cwd=root)
+        return done.stdout.strip() if not done.returncode else ""
+    names = ask("remote").split()
+    remote = remote or ("origin" if "origin" in names or len(names) != 1 else names[0])
+    if remote not in names:
+        return {}
+    out = {"remote": remote}
+    if m := re.search(r"(?:^|[@/.])github\.com(?::\d+)?[:/]+([^/\s]+/[^/\s]+?)(?:\.git)?/?$", ask("remote", "get-url", remote)):
+        out["github_repo"] = m[1]
+    head = ask("symbolic-ref", "--quiet", "--short", f"refs/remotes/{remote}/HEAD").partition("/")[2]
+    there = [x for x in ask("for-each-ref", "--format=%(refname:lstrip=3)", f"refs/remotes/{remote}").splitlines() if x != "HEAD"]
+    known = [x for x in there if x in ("main", "master")] or there
+    if head or len(known) == 1:
+        out["base_branch"] = head or known[0]
+    return out
+
+
+def init(root: Path, profile: str | None, name: str | None, given: dict | None = None) -> list[str]:
     """建 .devflow/workflow.json；已有的不覆寫，只補 project_id。"""
     path = root / paths.CONFIG_DIR / paths.CONFIG
     done = []
+    given = {k: v for k, v in (given or {}).items() if v}
     if path.is_file():
         data = read_json(path, "專案設定")
         if not data.get("project_id"):
@@ -260,7 +296,12 @@ def init(root: Path, profile: str | None, name: str | None) -> list[str]:
             done.append(f"補上 project_id：{path}")
         else:
             done.append(f"已有設定，未改：{path}")
+        if given:
+            done.append("這次給的選項沒有寫入；要改就直接編輯設定檔")
     else:
+        git = paths.find_tool("git", root)
+        facts = remote_facts(root, git) if git else {}
+        facts.update({k: given[k] for k in ("github_repo", "base_branch") if k in given})
         data = {}
         if profile:
             source = paths.skill_root() / "assets" / "profiles" / f"{profile}.json"
@@ -268,10 +309,27 @@ def init(root: Path, profile: str | None, name: str | None) -> list[str]:
                 names = "、".join(p.stem for p in sorted(source.parent.glob("*.json")))
                 raise DevflowError(f"沒有設定範本 {profile}；有：{names}", SETUP)
             data = read_json(source, "設定範本")
-        data = {**data, "name": name or data.get("name") or root.name, "project_id": str(uuid.uuid4())}
+            if facts.get("github_repo") != data.get("github_repo"):  # 別的專案只借規則，不借身分
+                for key in ("name", "data_dir_name", "github_repo", "project_number", "governance_issue", "coordinator_mark"):
+                    data.pop(key, None)
+                data.get("research", {}).pop("list_issue", None)
+        data = {"governance_issue": 0, **data, **facts, "name": name or data.get("name") or root.name, "project_id": str(uuid.uuid4())}
+        backend = given.get("backend") or ("orca" if paths.find_tool("orca", root) else "git")
+        data["dispatch"] = {**data.get("dispatch", {}), "backend": backend, "provider": given.get("provider") or "claude"}
+        review = data.setdefault("review", {})
+        if not profile:
+            review["high_risk_paths"] = gates(root)
+        for key, option in (("product_paths", "product"), ("high_risk_paths", "high_risk")):
+            if option in given:
+                review[key] = list(dict.fromkeys([*review.get(key, []), *given[option]]))
         check(_merge(_defaults(), data, str(path)), str(path))
         write_json(path, data)
         done.append(f"建立 {path}")
+        done.append(f"github_repo：{data.get('github_repo') or '看不出來，要自己填'}；主線：{data.get('base_branch') or '看不出來，先用預設的 master'}；派工：{data['dispatch']['provider']}、{backend}")
+        if not review.get("product_paths"):
+            done.append("還沒設 review.product_paths：設好之前，高風險以外的改動都當成產品，要 Issue")
+        if "high_risk" not in given and not profile:
+            done.append("review.high_risk_paths 只列了 CI、設定與 hook；專案的遷移、部署、排程、金流、權限要自己加")
     ignore = path.parent / ".gitignore"
     if not ignore.exists():
         ignore.write_text(paths.LOCAL + "\n", encoding="utf-8")
