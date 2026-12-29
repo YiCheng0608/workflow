@@ -199,6 +199,9 @@ def cmd_pr(args) -> int:
         print(f"- {text}")
     remind(pr_reminders(p, body))
     print(f"PR 檢查{'通過' if not found else '沒過'}（{len(paths)} 個檔）")
+    if not found and p["project_number"] and p.env.get("GITHUB_ACTIONS") != "true":  # CI 用同一個命令，那裡沒有人要設看板
+        for n in dict.fromkeys(CLOSES.findall(re.sub(r"<!--.*?-->", "", body, flags=re.S))):
+            print(f"開 PR 後把看板的 #{n} 設「{p.text('board_merging')}」，並讀回")
     return REFUSED if found else OK
 
 

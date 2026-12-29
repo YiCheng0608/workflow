@@ -21,6 +21,10 @@
 | 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
 | 回合結束要留言 | `tools/ops/turn_hook.cjs` | `hook`；`guard.py` | hook（提醒一次） |
 | PR 規則 a～g | `tools/ci/checks.py`（`pr_errors`） | `pr-check`；`review.py` | 命令、CI |
+| AC 不自行降低 | `AGENTS.md`「AC 不自行降低」、`docs/WORKFLOW.md`「失敗處理」（`d1d72102`） | `engineer.md`；[審查任務模板](../../.claude/skills/dev-workflow/assets/templates/review-task.md)與 `delivery.md`「審查」核對 | 只寫在手冊 |
+| 階段收尾用真實資料驗證；抓到 bug 時同一個 PR 加會先失敗的檢查 | `docs/WORKFLOW.md`「任務流程」、`docs/ops/WORKFLOW_REFERENCE.md`「gate 收尾」（`d1d72102`） | [delivery](../../.claude/skills/dev-workflow/references/delivery.md)「階段收尾驗證」 | 只寫在手冊 |
+| 開 PR 後看板設「待整合」 | `docs/WORKFLOW.md`「欄位與唯一來源」、「任務流程」5（`d1d72102`） | `text.board_merging`；`pr-check` 在本機印步驟；`review.py` | 只印步驟，不改看板 |
+| 文件原則：同一規則只寫一處、功能與文件同一個 PR、規格只寫確定的 | `AGENTS.md`「文件」（`d1d72102`） | `delivery.md`「文件原則」 | 只寫在手冊 |
 | 大 PR 門檻、審查留言、獨立審查 | `docs/WORKFLOW.md`「Review 與合併」、`docs/templates/review-task.md` | `review-size`、`merge-check`；`review.py` | 命令 |
 | 審查後只有 update-branch 併入目標分支時沿用原審查 | 見[沿用審查的例外](#沿用審查的例外) | `merge-check`；`review.py`（`covers`）、`slots.py`（`only_base_merges`） | 命令 |
 | 只用 merge commit、必要檢查綠、主線紅先修 | 同上 | `merge-check`；`review.py`、`guard.py` | 命令、hook |
@@ -32,6 +36,17 @@
 | 強推、stash、clean、刪資料、compose、`.env`、管理 checkout、記憶目錄 | `tools/ops/agent_guard.cjs`、`stock_lab_guard.cjs`、`docs/GUARDRAILS.md` | `hook`；`guard.py`、`shell.py`、`remote.py`、`envfiles.py` | hook |
 
 環境值（時段、路徑、資源、job 名稱）都在 `assets/profiles/stock-lab.json`，預設是空的。
+
+## 交付規則的實際事件
+
+上表寫的是規則來源。下面是在 stock-lab 的紀錄裡查到的實際情形；沒有找到的，不當成發生過的事故。
+
+| 規則 | 實際事件 |
+| --- | --- |
+| AC 不自行降低 | 有。`stock-lab PR #1473` 把 AC 要的「人工逐列核對」改成每家抽 3 列，審查列為必修；統籌決定 AC 不改，改抽能逐列全核的公司 |
+| 階段收尾驗證 | 有做，但沒有照「約 3 個 PR」的頻率：`stock-lab #1818` 一次涵蓋 63 個前後端 PR，`stock-lab #1886` 涵蓋 10 個 |
+| 開 PR 後設「待整合」 | 沒有找到事故，只有規則 |
+| 文件原則 | 沒有找到事故，只有規則 |
 
 ## 統籌追加的要求
 
@@ -152,4 +167,4 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 
 ## 沒有移植
 
-常駐的事件 monitor 與排程看門狗、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。
+常駐的事件 monitor 與排程看門狗、階段收尾的 DB 深度審查與頁面驗證工具、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。
