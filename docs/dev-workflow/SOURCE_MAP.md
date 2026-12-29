@@ -31,6 +31,9 @@
 | 只用 merge commit、必要檢查綠、主線紅先修 | 同上 | `merge-check`；`review.py`、`guard.py` | 命令、hook |
 | 結案前提、保護目錄、存證 | `tools/ops/close_task.sh` | `close`；`close.py` | 命令 |
 | 第二次編成檢查、先紅後綠 | `.claude/skills/encode-lesson` | `lesson …`；`lesson.py` | 命令（先紅後綠）、提醒（結案） |
+| 找先例：查 commit、Issue、留言與記憶，列日期、連結與當時的處理；只有一次就只留「第一次：」 | `.claude/skills/encode-lesson/SKILL.md` 第 1 步（`d1d72102`） | [close](../../.claude/skills/dev-workflow/references/close.md)「找先例」；`lesson record` | 命令（沒搜尋不判定）；清單只寫在手冊 |
+| 選層理由：前面每一層寫為什麼做不到，架構層也配測試；檢查放在 CI 會跑的地方 | 同上，第 2、3 步（`d1d72102`） | `close.md`「選層」「寫檢查並證明」 | 只寫在手冊 |
+| 規則對照表：規則、強制手段、檔案；只靠人守的寫「無」，錯誤不可能再發生時刪列 | 同上，第 5 步；`docs/GUARDRAILS.md`（`d1d72102`） | [範本](../../.claude/skills/dev-workflow/assets/templates/guardrails.md)；`lessons.table`、`lesson prove` | 提醒（這次沒更新） |
 | 研究循環、查重複、重開、停手 | `.claude/skills/research-loop`、`tools/research/topic_index.py` | `research …`；`research.py` | 命令（查重複的 exit 碼）、提醒（登記） |
 | 判定版本、多重比較、驗證段一次、結論用字 | `docs/spec/evidence.md` | 同上 | 命令、提醒（登記輪次、結論用字） |
 | tag、部署時段、執行中 job、schema、讀回、回退、備份先新後舊 | `docs/RELEASE.md`、`tools/ops/deploy.sh` | `release …`；`release.py` | 命令、hook |
@@ -49,6 +52,9 @@
 | 開 PR 後設「待整合」 | 沒有找到事故，只有規則 |
 | 文件原則 | 沒有找到事故，只有規則 |
 | 換手條件自動偵測 | 有三次。`stock-lab #534`：換手提示被濾掉，壓縮 6 次才換手（門檻 2 次），之後以離開碼表示；`stock-lab #811`：子代理的壓縮算進統籌，實際 1 次算成 2 次而提早換手；`stock-lab #958`：context 門檻 450,000 高於約 367,000 的自動壓縮點，從未觸發，改成 320,000 |
+| 找先例 | 有。`stock-lab #1865`：讀研究 DB 開檔失敗，查出從 `stock-lab #486` 起共 8 次，前幾次多半各自改掛載或連線方式繞過；這次改成共用入口加檢查 |
+| 選層理由 | 有。`stock-lab #1275`：結案時漏勾 AC 兩次（`stock-lab #1043`、`stock-lab #1147`），PR 逐層寫出架構、型別、lint／CI 為什麼做不到，選在結案命令擋下並配測試；`stock-lab #1865` 選架構層，也配了測試 |
+| 規則對照表 | 有更新的紀錄：上面兩張單都在 `docs/GUARDRAILS.md` 補了一列。沒有找到因為漏更新而出的事故 |
 
 ## 統籌追加的要求
 
@@ -166,6 +172,8 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
 | 舊輸入框沒送出的文字 | stock-lab 查到它可能是介面的建議字（[8011593394](https://github.com/YiCheng0608/stock-lab/issues/1836#issuecomment-8011593394)）。這裡要先向使用者確認，才能當成交代 |
 | 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
+| 規則對照表 | stock-lab 直接維護 `docs/GUARDRAILS.md`，沒有範本，也沒有程式查有沒有更新。這裡新增範本，`lesson prove` 在設了 `lessons.table` 而這次沒改到它時提醒；只看檔案有沒有改，不看內容。stock-lab 對照表的內容沒有搬 |
+| 記錄第二次 | stock-lab 沒有記錄命令，先例只寫在 PR。這裡先 `lesson record` 先例、最後才記這次，結案時才會在這次的單提醒 |
 | 沒有 Orca | stock-lab 一定有。`dispatch.backend` 是 `git` 時改印在哪裡啟動、貼上什麼，畫面由貼的人看 |
 | 上一節的關卡 | 有幾項比 stock-lab 的程式多擋，因為是安全關卡 |
 
