@@ -42,8 +42,9 @@ class Docs(unittest.TestCase):
         manual = (SKILL / "references" / "setup.md").read_text(encoding="utf-8")
         part = manual.split("## Codex 的 hook 核可\n")[1].split("\n## ")[0]
         readme = (ROOT / "README.md").read_text(encoding="utf-8").split("### Codex 要先核可 hook\n")[1].split("\n### ")[0]
+        self.assertIn("clamping SessionEnd hook timeout to 3s", part)
         for text in (part, readme):
-            for words in ("0.180.0", "模擬模型", "主 checkout", "只信任目錄", "clamping SessionEnd hook timeout to 3s", "cat .env.hook-check", "dev-workflow 擋下", "重驗", "worktree 仍要有 Skill|每個 worktree 都要有 Skill"):
+            for words in ("0.180.0", "模擬模型", "主 checkout", "只信任目錄", "cat .env.hook-check", "dev-workflow 擋下", "重驗", "worktree 仍要有 Skill|每個 worktree 都要有 Skill"):
                 self.assertRegex(text, words)
         rows = {r.split("|")[1].strip(): r.split("|")[2:4] for r in part.splitlines() if r.startswith("| ")}
         silent = [k for k, (hook, note) in rows.items() if "不擋" in hook and note.strip() == "沒有"]
@@ -128,12 +129,16 @@ class Pasted(Sandbox):
 
     def expected(self):
         top = ["git", "rev-parse", "--show-toplevel"]
-        tool = lambda *a: [top, ["python3", "TOP" + self.SKILL_PY, *a]]  # noqa: E731
+        tool = lambda *a, py=self.SKILL_PY: [top, ["python3", "TOP" + py, *a]]  # noqa: E731
+        codex = lambda *a: tool(*a, py=self.SKILL_PY.replace(".claude", ".agents"))  # noqa: E731
+        paths = ["--product", "src/", "--high-risk", "migrations/"]
         return {
             "--target claude-project\n": [self.CLONE, ["install.sh", "--target", "claude-project"]],
+            "--target codex-project\n": [self.CLONE, ["install.sh", "--target", "codex-project"]],
             "claude-project --replace": [self.CLONE, ["install.sh", "--target", "claude-project", "--replace"]],
-            "D init": [*tool("init", "--product", "src/", "--high-risk", "migrations/"),
-                       *tool("hook-config", "--provider", "claude", "--scope", "project", "--write"), *tool("doctor")],
+            "--provider claude": [*tool("init", *paths), *tool("hook-config", "--provider", "claude", "--scope", "project", "--write"), *tool("doctor")],
+            "--provider codex": [*codex("init", "--provider", "codex", *paths),
+                                 *codex("hook-config", "--provider", "codex", "--scope", "project", "--write"), *codex("doctor")],
             "ci-config": [*tool("ci-config", "--write"), ["gh", "label", "create", "independent-review"]],
             "workflow-old": [["git", "clone", "https://github.com/YiCheng0608/workflow.git", "workflow-old"],
                              ["git", "checkout", "aad049f"], ["install.sh"]],
@@ -184,7 +189,7 @@ if args[:1] == ["clone"]:
             used.add(want[0])
             for shell in shells:
                 with self.subTest(shell[0], block=want[0]):
-                    self.assertEqual(self.paste(shell, block if define in block else f"{define}\n{block}"), self.expected()[want[0]])
+                    self.assertEqual(self.paste(shell, block if "D() " in block else f"{define}\n{block}"), self.expected()[want[0]])
         self.assertEqual(used, set(self.expected()))
 
     def test_the_harness_notices_a_trailing_comment(self):

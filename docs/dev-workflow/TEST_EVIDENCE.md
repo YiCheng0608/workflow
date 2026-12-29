@@ -54,6 +54,8 @@
 
 hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的 session 見下節。
 
+2026-12-29 README 改寫後重做：取出新的命令區塊與個人安裝表，四種目標各用一個隔離的 `HOME` 與暫存專案，Claude Code 的貼進 zsh、Codex 的貼進 bash，各 13 項、共 52 項全過。涵蓋安裝與重跑、初始化、`doctor`（主 checkout 與 worktree）、hook 命令擋 `cat .env.hook-check` 與強推並放行 `ls`、要提交的檔沒有漏、`ci-config`、更新與還原；另外照「從舊版遷移」處理 `aad049f` 安裝器的連結。只跑命令，沒有開 Claude Code 或 Codex 的 session。
+
 ## 真實 session 1.1.0
 
 2026-12-28～29，macOS，兩個暫存專案，`git` backend。模型、CLI、git 與工具都是真的；GitHub 是本機替身（CI 結論由在該 commit 執行測試與 `pr-check` 得出），「正式環境」是暫存目錄。
