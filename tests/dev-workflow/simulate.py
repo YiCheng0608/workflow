@@ -193,6 +193,34 @@ old = shot.read_bytes()
 D('查詢失敗不換快照', 'snapshot', 'fetch', e={**ge, 'GH_FAIL': 'prs'}, code=2, has='HTTP 502')
 if shot.read_bytes() != old:
     fails.append('失敗後的快照')
+
+print('== 跑一輪並叫醒統籌')
+fo = box / 'fake-orca'
+fo.write_text(f"#!{sys.executable}\nimport json, os, sys\nopen(os.environ['ORCA_LOG'], 'a').write(json.dumps(sys.argv[1:]) + chr(10))\n"
+              "print(json.dumps({'ok': True, 'result': {'send': {'accepted': True}, 'terminal': {'status': 'running', 'source': 'screen', 'tail': [os.environ['SCREEN']]}}}))\n")
+fo.chmod(0o755)
+olog = box / 'orca.log'
+oe = {**ge, 'DEVFLOW_TOOL_ORCA': str(fo), 'ORCA_LOG': str(olog), 'SCREEN': 'Do you want to proceed?'}
+sends = lambda: [json.loads(x) for x in olog.read_text().splitlines() if json.loads(x)[1] == 'send']
+c0 = json.loads(cfg.read_text())
+comment(2, '提問：選哪個')
+(box / 'gh.json').write_text(json.dumps({'issues': [issues[2]], 'prs': [], 'merged': [], 'runs': runs}))
+D('沒有 Orca 只印內容', 'events', 'run', e=oe, has='沒有記成已喚醒')
+if olog.exists():
+    fails.append('沒有 Orca 卻呼叫了 orca')
+cfg.write_text(json.dumps({**c0, 'dispatch': {**c0['dispatch'], 'backend': 'orca'}}, ensure_ascii=False))
+D('停在確認框就不送', 'events', 'run', e=oe, code=3, has='沒有送字：停在權限或信任確認框')
+if sends():
+    fails.append('停在確認框卻送了字')
+oe['SCREEN'] = '❯'
+D('叫醒統籌', 'events', 'run', e=oe, has='已通知到 seq')
+D('同一批不再送', 'events', 'run', e=oe, has='還沒通知 0')
+if len(sends()) != 1 or '選哪個' in olog.read_text():
+    fails.append('送出的短訊')
+D('GitHub 讀不到', 'events', 'run', e={**oe, 'GH_FAIL': 'prs'}, code=3, has='只看本機的承諾與 session')
+cfg.write_text(json.dumps(c0, ensure_ascii=False))
+D('列出事件', 'events', 'list', quiet=True)
+D('處理完', 'events', 'done', json.loads((home / 'app-data/logs/events-state.json').read_text())['shown'], has='游標', quiet=True)
 issues.pop(2)
 
 print('== 主線還沒有 CI')
@@ -466,8 +494,10 @@ D('換手', 'coordinator', 'handoff', has='take-over')
 D('換手後舊統籌不能寫', 'merge-check', 11, code=1, has='已寫換手標記')
 D('接手', 'coordinator', 'take-over', 'coord-1', '--terminal', 't2', '--session', 'coord-2', has='未兌現的承諾 1')
 done = box / 'gh/closed.json'
+issue(6, '關早了')
+issues[6]['state'] = 'CLOSED'  # 還有 AC 沒勾；快照沒有已關的單，只有 --closed 讀得到
 done.write_text(json.dumps([{**i, 'stateReason': 'COMPLETED'} for i in issues.values() if i['state'] == 'CLOSED']))
-D('讀現況頁', 'patrol', '--overview', '--closed', done, '--session', 'coord-2', code=11, has=('## 進行中的單', '## 已關但 AC 沒收齊的單', '可派 #8'))
+D('讀現況頁', 'patrol', '--overview', '--closed', done, '--session', 'coord-2', code=11, has=('## 進行中的單', '## 已關但 AC 沒收齊的單', '#6 [任務] 關早了：AC-1、AC-2、AC-3 沒勾，也沒有承諾', '可派 #8'))
 D('舊統籌退役', 'coordinator', 'beat', code=1, has='已換手給 coord-2')
 hook('退役 session 的任何工具', 'ls', 2, '已換手')
 hook('新統籌', 'ls', 0, session='coord-2')

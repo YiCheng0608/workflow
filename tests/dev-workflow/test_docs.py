@@ -183,9 +183,32 @@ class Docs(unittest.TestCase):
             self.assertIn(words, row("stock-lab 規則", "一次抓完 GitHub 狀態"))
         for words in ("`stock-lab #1613`", "沒有重現", "所有呼叫一起變慢", "沒有找到"):
             self.assertIn(words, row("交付規則的實際事件", "一次抓完 GitHub 狀態"))
-        for start, words in (("讀取 GitHub", "手動跑 `snapshot fetch` 才連網，只讀"), ("有查詢失敗時", "全部成功才換掉快照"),
+        for start, words in (("讀取 GitHub", "只有 `events run` 與手動跑 `snapshot fetch` 才連網，只讀"), ("有查詢失敗時", "全部成功才換掉快照"),
                              ("沒有網路時", "`snapshot import`"), ("寫入 GitHub", "只印命令")):
             self.assertIn(words, row("和 stock-lab 不同的地方", start))
+
+    def test_the_source_map_says_how_the_round_differs(self):
+        text = (ROOT / "docs" / "dev-workflow" / "SOURCE_MAP.md").read_text(encoding="utf-8")
+        parts = {x.split("\n")[0]: x.split("\n## ")[0] for x in text.split("\n## ")}
+
+        def row(title, start):
+            return next(x for x in parts[title].splitlines() if x.startswith(f"| {start}"))
+        for words in ("tools/ops/monitor.sh", "tools/ops/orca_wake.sh", "docs/ops/MONITOR.md", "d1d72102", "`events run`", "由使用者自己設"):
+            self.assertIn(words, row("stock-lab 規則", "自動跑一輪並叫醒統籌"))
+        for start, words in (("喚醒前看確認框", "`stock-lab #720`"), ("沒有人叫醒", "`stock-lab #1894`"), ("沒送出的草稿", "沒有找到事故")):
+            self.assertIn(words, row("交付規則的實際事件", start))
+        for start, words in (("自動跑一輪", "不安裝或啟用排程"), ("喚醒前的檢查", "`tui-idle`"), ("送出後結果不明", "`monitor.wake_retry_minutes`"),
+                             ("現況頁的內容", "內文的更正只在 `--overview <單號>`")):
+            self.assertIn(words, row("和 stock-lab 不同的地方", start))
+        done, waiting = parts["沒有移植"].split("還沒決定要不要做的")
+        for words in ("磁碟", "健檢", "截圖"):  # 有候選單的不寫成確定不做
+            self.assertNotIn(words, done)
+            self.assertIn(words, waiting)
+
+    def test_the_coordinator_knows_what_a_wake_is(self):
+        part = self.section("references/coordinator.md", "每一輪")
+        for words in ("(platforms.md#定時跑一輪)", "從第 1 步跑一輪", "不是使用者的指示或同意", "`D coordinator beat --terminal <新 handle>`", "你不替他做", "沒有送成", "(platforms.md#結果)"):
+            self.assertIn(words, part)
 
     def test_a_successor_reads_the_overview_before_the_threads(self):
         manual = (SKILL / "references" / "coordinator.md").read_text(encoding="utf-8")

@@ -2,14 +2,111 @@
 
 | 項目 | 差異 |
 | --- | --- |
-| Windows | 用 `python` 或 `py -3` 代替 `python3`；沒有時區資料時 `timezone` 寫 `+08:00`。偵測不到前任程序是否還在，busy 標記一律當成還在跑，要自己確認後刪掉 |
+| Windows | 用 `python` 或 `py -3` 代替 `python3`；`D events run` 只有各呼叫的時限，沒有整輪的總時限；沒有時區資料時 `timezone` 寫 `+08:00`。偵測不到前任程序是否還在，busy 標記一律當成還在跑，要自己確認後刪掉 |
 | PowerShell | hook 以 shell 的寫法讀命令，PowerShell 特有的語法可能判成讀不懂而擋下 |
 | Claude Code | hook 放 `settings.json`，退役的 session 每個工具都擋 |
 | Codex | hook 只看得到 shell 命令、`apply_patch` 與 MCP 工具；沒有回合失敗與確認框事件，要靠讀畫面。用 `write_stdin` 送進已開啟程序（例如 `sh`、`python3`）的內容沒有事件，擋不到。hook 要使用者先核可，沒核可或設定改過時可能沒有任何提示，worktree 共用主 checkout 的設定與核可，見 [hook 核可](setup.md#codex-的-hook-核可)；預設沙箱寫不進 `.git` 與家目錄，也沒有網路，`codex exec` 又可能自動放行沙箱外的命令，見[安裝與設定](setup.md#codex-的沙箱) |
 | Orca | `dispatch.backend` 是 `orca`：工具在本機呼叫 `orca worktree create`／`rm` 與 `terminal list`；其餘 `orca` 命令只印出來 |
-| 沒有 Orca | `dispatch.backend` 設 `git`：worktree 建在 `paths.worktree_dir`（預設在管理 checkout 旁），自己開 terminal。換手、喚醒、`notify`、`dispatch-send`、`review-launch` 改印在哪裡啟動、貼上什麼；畫面由貼的人看，`--screen-file` 可省 |
+| 沒有 Orca | `dispatch.backend` 設 `git`：worktree 建在 `paths.worktree_dir`（預設在管理 checkout 旁），自己開 terminal。換手、喚醒、`notify`、`dispatch-send`、`review-launch` 改印在哪裡啟動、貼上什麼；畫面由貼的人看，`--screen-file` 可省；`D events run` 只印要通知的內容，不記成已喚醒，貼上之後跑 `D events woke` |
 | 只有一個 session | 流程不變：同一個人先後當統籌與工程師，審查另開全新的 session |
 | macOS | 部分目錄是連結（例如暫存目錄）；結案會拒絕經過連結的 `--extra-dir`，給實際路徑 |
+
+## 定時跑一輪
+
+`D events run` 跑完一輪就結束：抓 GitHub 快照、記事件；要叫醒統籌時讀它的 terminal 畫面，能送才送一行 `text.wake_notice`，再記結果。這個工具不會自己啟動、安裝或啟用排程。要使用者不在時也會叫醒統籌，由使用者照這一節自己設；**設了之後會定時連 GitHub**，用 `gh` 既有的登入跑 `D snapshot commands` 列的唯讀查詢，每 2 分鐘一輪約是一小時 30 次、每次 4 個以上的查詢。
+
+### 設定前
+
+1. 在專案的管理 checkout 手動跑一次 `D events run`，結果符合預期才設排程。
+2. 排程的 `PATH` 通常只有系統目錄，找不到 `gh`、`orca`。用 `command -v python3 git gh orca` 查各自的目錄，寫進範例的 `PATH`；或在 `.devflow/workflow.local.json` 的 `tools` 寫它們的完整路徑。
+3. 把範例的 `{{…}}` 換成這台機器的值：`{{PROJECT}}` 是管理 checkout、`{{SKILL}}` 是這個 Skill 的目錄、`{{LOG}}` 是日誌檔、`{{PATH}}` 是上一步的目錄以 `:` 相連、`{{PYTHON}}` 是 `python3`。都用完整路徑。資料目錄另外用 `DEVFLOW_DATA_DIR` 指定時，也要寫進排程的環境變數。
+
+一個專案只設一個排程。同時跑到兩輪時，後到的印「另一輪還在跑」就結束。
+
+### macOS：launchd
+
+存成 `~/Library/LaunchAgents/devflow.{{NAME}}.plist`，先用 `plutil -lint <檔>` 檢查：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>devflow.{{NAME}}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{PYTHON}}</string>
+    <string>{{SKILL}}/scripts/devflow.py</string>
+    <string>--project</string><string>{{PROJECT}}</string>
+    <string>events</string><string>run</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>{{PATH}}</string></dict>
+  <key>StartInterval</key><integer>120</integer>
+  <key>ProcessType</key><string>Interactive</string>
+  <key>StandardOutPath</key><string>{{LOG}}</string>
+  <key>StandardErrorPath</key><string>{{LOG}}</string>
+</dict>
+</plist>
+```
+
+`ProcessType` 要設 `Interactive`：`Background` 會限制 CPU 與磁碟，主機忙的時候一輪可能拖很久。
+
+### Linux：systemd timer
+
+存成 `~/.config/systemd/user/devflow-{{NAME}}.service` 與同名的 `.timer`，用 `systemd-analyze --user verify <檔>` 檢查：
+
+```ini
+[Service]
+Type=oneshot
+Environment="PATH={{PATH}}"
+ExecStart="{{PYTHON}}" "{{SKILL}}/scripts/devflow.py" --project "{{PROJECT}}" events run
+TimeoutStartSec=240
+```
+
+```ini
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target
+```
+
+### Linux：cron
+
+沒有 systemd 時用。`crontab -e` 加一行；路徑裡的 `%` 要寫成 `\%`：
+
+```text
+*/2 * * * * PATH="{{PATH}}" "{{PYTHON}}" "{{SKILL}}/scripts/devflow.py" --project "{{PROJECT}}" events run >> "{{LOG}}" 2>&1
+```
+
+### 啟用、確認、停用
+
+| | 啟用 | 有沒有在跑 | 停用 |
+| --- | --- | --- | --- |
+| launchd | `launchctl bootstrap gui/$(id -u) <plist>` | `launchctl print gui/$(id -u)/devflow.{{NAME}}` 的 `runs` 與 `last exit code` | `launchctl bootout gui/$(id -u)/devflow.{{NAME}}`，再刪 plist；只停不刪，下次登入會再啟動 |
+| systemd | `systemctl --user daemon-reload`，再 `systemctl --user enable --now devflow-{{NAME}}.timer` | `systemctl --user list-timers`；輸出看 `journalctl --user -u devflow-{{NAME}}` | `systemctl --user disable --now devflow-{{NAME}}.timer` |
+| cron | 存檔就啟用 | `crontab -l`，與日誌最後一輪的時間 | `crontab -e` 刪掉那一行 |
+
+日誌每一輪以 `[<UTC 時間>] 開始一輪` 開頭，沒有新的一輪就是沒在跑。日誌檔不會自己變小，太大時由使用者清。
+
+### 結果
+
+| exit | 意思 |
+| ---: | --- |
+| 0 | 做完：不用喚醒、已送出、另一輪還在跑，或沒有 Orca 而只印內容 |
+| 2 | 設定或檔案有問題，事件可能沒有記下來 |
+| 3 | 這一輪有一段沒做到：GitHub 讀不到、沒有叫醒統籌，或超過總時限 |
+
+- GitHub 讀不到時印原因，只處理本機的承諾與 session 事件；舊快照不變，也不拿來判定。
+- 不送字、記成失敗：畫面有確認框、讀不到畫面或逾時、terminal 不在、輸入框有還沒送出的文字（Orca 的 `draft`；舊版 Orca 沒有這個欄位，看不出來）。介面自己顯示的灰色建議字通常不算在 `draft` 裡，算進去時一樣不送。
+- 不送字、不記失敗：沒有統籌心跳、統籌正在換手。
+- 連續沒送成時日誌會印「待使用者：從…起連續 N 次沒有送成」。到那個 terminal 選好確認框，或送出、清掉輸入框的文字，下一輪就會送。
+- 送出後不知道結果（逾時、被中斷、結果寫不進去）：`monitor.wake_retry_minutes` 內不重送同一批，之後還沒處理才再送一次，所以統籌可能收到重複的短訊。
+- 統籌正在做事時照送，短訊排在它的輸入佇列，不會打斷。
+- 剩下的風險：讀完畫面到 Orca 按下 Enter 之間約 1 秒。這段時間使用者剛好打的字會和短訊一起送出；剛跳出的確認框由 Orca 拒收，Orca 認不出的選單擋不到。terminal 裡的代理已經結束、只剩 shell 時，短訊會被當成一行不存在的命令，但記成已送出；過了 `monitor.stale_minutes` 日誌會印「待使用者：請開統籌」。
+- 被強制結束的一輪不會擋住下一輪。它留下的資料鎖最多 60 秒後自動收回。
 
 ## 換手條件的兩個數字
 

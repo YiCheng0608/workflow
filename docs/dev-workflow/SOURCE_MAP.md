@@ -19,6 +19,7 @@
 | 壓縮時保留 | `AGENTS.md`「上下文壓縮時保留」（`d1d72102`） | `coordinator.md`、`engineer.md`「壓縮時保留」 | 只寫在手冊 |
 | 事件分級、去重、喚醒 | `tools/ops/event_queue.py`、`stock_lab_events.py` | `events …`；`events.py` | 命令 |
 | 一次抓完 GitHub 狀態：每次呼叫有時限，沒讀到就寫「未查完」 | `tools/ops/monitor.sh`（`gh_call`、`MONITOR_CALL_TIMEOUT`）、`tools/ops/patrol.sh`（提問的 GraphQL 查詢）（`d1d72102`） | `snapshot fetch`，同時跑 `snapshot commands` 那份唯讀查詢；離線時 `snapshot import`；`snapshot.py` | 命令（任一查詢不成就 exit 2、不換快照；快照過期或未查完時後面的命令不判定） |
+| 自動跑一輪並叫醒統籌：同時只有一個、每個呼叫有時限、確認框不送、只送固定短訊、急件每輪重試 | `tools/ops/monitor.sh`、`tools/ops/orca_wake.sh`、`docs/ops/MONITOR.md`（`d1d72102`） | `events run`；`monitor.py`，判定與 `events poll` 共用 `events.py`，畫面檢查共用 `talk.py`（`screen_problem`）；[定時跑一輪](../../.claude/skills/dev-workflow/references/platforms.md#定時跑一輪) | 命令（不能送就不送並記失敗）；要不要定時跑只寫在手冊，由使用者自己設 |
 | 統籌承諾 | `tools/ops/commitments.py`、`commit.sh` | `commit …`；`commitments.py` | 命令 |
 | 留言前綴、提問連決定、先留言後短訊 | `docs/WORKFLOW.md`「留言類型」、`tools/ops/comment.sh` | `comment`、`notify`、`questions`；`talk.py` | 提醒；出站檢查與統籌標記由命令、hook 擋 |
 | 更正或撤回留言的第一行 | `docs/WORKFLOW.md`「留言類型」（`d1d72102`） | `coordinator.md`「留言」；`comment` 照一般前綴收 | 只寫在手冊 |
@@ -58,6 +59,10 @@
 | 找先例 | 有。`stock-lab #1865`：讀研究 DB 開檔失敗，查出從 `stock-lab #486` 起共 8 次，前幾次多半各自改掛載或連線方式繞過；這次改成共用入口加檢查 |
 | 選層理由 | 有。`stock-lab #1275`：結案時漏勾 AC 兩次（`stock-lab #1043`、`stock-lab #1147`），PR 逐層寫出架構、型別、lint／CI 為什麼做不到，選在結案命令擋下並配測試；`stock-lab #1865` 選架構層，也配了測試 |
 | 一次抓完 GitHub 狀態 | 有一件相關的。`stock-lab #1613`：monitor 每輪拖到 5～15 分鐘，當時的紀錄看不出卡在哪。之後量 3 小時沒有重現：一輪的時間主要花在 Orca 的清單呼叫，主機重負載時所有呼叫一起變慢；清單改和 `gh` 同時跑並另設時限，launchd 的 `ProcessType` 換成 `Interactive` 後，3 小時內相鄰兩輪最長 99 秒。沒有找到因為 `gh` 只讀到一部分而誤判的事故 |
+| 喚醒前看確認框 | 有。`stock-lab #720`：統籌停在確認框約半小時，喚醒都記成「沒有閒置」，沒有人知道；之後另記原因並通知使用者。`stock-lab #873`：兩個工程師各停約 7 小時沒有事件 |
+| 沒有人叫醒 | 有。`stock-lab #1582`：名額空了約 8 小時與一整夜，事件被當成重複；`stock-lab #1894`：承諾到期沒有人叫醒，改由 monitor 記事件 |
+| 一輪被中止時的鎖與子程序 | 有相關的。`stock-lab #1829`：monitor 收到 TERM 時沒有結束或留下鎖，之後連收兩個 TERM 也會刪鎖 |
+| 沒送出的草稿被一起送出 | 沒有找到事故。用測試 terminal 實測 Orca 會把草稿列在 `draft`、不在畫面內容裡，才加上檢查 |
 | 規則對照表 | 有更新的紀錄：上面兩張單都在 `docs/GUARDRAILS.md` 補了一列。沒有找到因為漏更新而出的事故 |
 
 ## 統籌追加的要求
@@ -163,7 +168,12 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 項目 | 差異 |
 | --- | --- |
 | 寫入 GitHub | stock-lab 的腳本自己呼叫 `gh` 留言、關單、改看板；這裡只印命令，由代理執行 |
-| 讀取 GitHub | stock-lab 的 monitor 常駐或由排程每分鐘跑一輪，`patrol.sh` 另查一次提問與名額。這裡只有手動跑 `snapshot fetch` 才連網，只讀，用 `gh` 既有的登入；其他命令讀匯入後的快照 |
+| 讀取 GitHub | stock-lab 的 monitor 常駐或由排程每分鐘跑一輪，`patrol.sh` 另查一次提問與名額。這裡只有 `events run` 與手動跑 `snapshot fetch` 才連網，只讀，用 `gh` 既有的登入；其他命令讀匯入後的快照 |
+| 自動跑一輪 | stock-lab 的 monitor 常駐，由 `monitor_runner.sh` 安裝成 launchd agent，另有容器備援與看門狗。這裡一次只跑一輪，不常駐，也不安裝或啟用排程；手冊只給範例，使用者自己設 |
+| 喚醒前的檢查 | stock-lab 先等 `tui-idle`，等不到就不送。這裡和手動送字一樣讀畫面：有確認框、讀不到、terminal 不在或輸入框有草稿就不送；統籌正在做事時照送，由代理的輸入佇列排隊 |
+| 送出後結果不明 | stock-lab 記成失敗，急件下一輪就重送。這裡先寫一列「結果不明」，`monitor.wake_retry_minutes` 內不重送同一批，過了還沒處理才再送一次 |
+| 一直叫不醒時 | stock-lab 在治理單留言。這裡不寫 GitHub，印在那一輪的輸出與排程日誌 |
+| 一輪的鎖與時限 | stock-lab 用目錄鎖，看 pid 與心跳接手，自己的 Python 呼叫沒有時限。這裡用作業系統的檔案鎖，程序結束就放開；整輪另有總時限（Windows 沒有） |
 | 有查詢失敗時 | stock-lab 各項分開處理：失敗的記 `failed` 或「未查完」，讀到的照用。這裡全部成功才換掉快照，有一個不成就整份不換 |
 | 沒有網路時 | stock-lab 的 `patrol.sh --max-gh 0` 只印「未查完」，這兩支腳本都沒有匯入的選項。這裡保留 `snapshot commands` 與 `snapshot import` |
 | 結案的 Issue、看板、容器、terminal | stock-lab 自動做；這裡印命令 |
@@ -179,7 +189,7 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 | 換手空窗的留言 | stock-lab 由舊統籌以 `comment.sh` 留 `決定：`。這裡寫了標記就不能用統籌命令，改留不帶統籌標記的 `回報：換手空窗：`；它在治理單是急件事件，由新統籌寫成 `決定：` |
 | 舊輸入框沒送出的文字 | stock-lab 查到它可能是介面的建議字（[8011593394](https://github.com/YiCheng0608/stock-lab/issues/1836#issuecomment-8011593394)）。這裡要先向使用者確認，才能當成交代 |
 | 現況頁的資料 | stock-lab 的 `patrol.sh --overview` 當場以 GraphQL 查，留言超過 100 則再補一次。這裡離線，讀快照與本機狀態；留言滿一頁、快照過期都標「未查完」 |
-| 現況頁的內容 | stock-lab 分索引、`--full` 與 `--overview <單號>` 三層，索引只留最後一則留言，另抓內文裡統籌要做的句子與更正。這裡只有一層：每類留言最近一則的第一行與連結，加上等誰；不抓內文的句子，由動作前讀原文補 |
+| 現況頁的內容 | stock-lab 分索引、`--full` 與 `--overview <單號>` 三層，索引只留最後一則留言，另抓內文裡統籌要做的句子；內文的更正只在 `--overview <單號>` 那一層列出。這裡只有一層：每類留言最近一則的第一行與連結，加上等誰；不抓內文的句子，由動作前讀原文補 |
 | 已關但 AC 沒收齊的單 | stock-lab 由 `take_over.sh` 查最近 48 小時關閉的單，不算 `NOT_PLANNED` 與 `DUPLICATE`。這裡由 `--closed` 讀已關的單（上限 1000 張），這兩種也列出並標關閉原因 |
 | 留言的作者 | stock-lab 的現況頁以統籌標記分「統」「工」。這裡看 GitHub 的作者身分：外人與身分不明的都標出來，不當成決定 |
 | 接回統籌 | stock-lab 的 `coordinator_agent.sh` 會先查退役清單與心跳。這裡由人先看 `coordinator status` |
@@ -190,4 +200,15 @@ PR 模板的其他欄位（`docs/GUARDRAILS.md:25`、`:45`）程式不查，照�
 
 ## 沒有移植
 
-常駐的事件 monitor 與排程看門狗、階段收尾的 DB 深度審查與頁面驗證工具、程式索引更新、記憶檢查、每週流程健檢、磁碟與暫存清掃、截圖上傳、研究單結案通知、每週研究時數、CLI 版本檢查、盤中報價遮蔽（改用通用的 `outbound_patterns`）。這些綁定 stock-lab 的主機、服務或資料。
+確定不做的：
+
+| 項目 | 為什麼 |
+| --- | --- |
+| 常駐的 monitor 程式與它的安裝命令、容器備援、排程看門狗 | 工具不自己啟動或安裝排程；每一輪各自獨立，由使用者的排程觸發。看門狗與容器備援綁定 stock-lab 的服務 |
+| 排程日誌的事件來源（daily、news） | 綁定 stock-lab 的排程與日誌格式 |
+| 階段收尾的 DB 深度審查與頁面驗證工具 | 綁定 stock-lab 的資料與頁面；規則見 `delivery.md`「階段收尾驗證」 |
+| 程式索引更新、CLI 版本檢查 | 綁定 stock-lab 主機上的工具 |
+| 研究單結案通知、每週研究時數 | 綁定 stock-lab 的研究安排 |
+| 盤中報價遮蔽 | 改用通用的 `outbound_patterns` |
+
+還沒決定要不要做的在候選單，不算沒有移植：磁碟與暫存清掃（#13）、流程健檢與記憶檢查（#14）、關閉被重開的退役統籌分頁（#15）、主線 CI 範例（#16）、截圖上傳（#17）、維護模式（#18）、研究找題請求（#19）。

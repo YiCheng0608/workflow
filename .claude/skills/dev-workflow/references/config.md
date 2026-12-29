@@ -33,7 +33,9 @@
 | `dispatch.provider`、`dispatch.backend` | 用哪個供應者；`orca` 印 orca 命令，`git` 印在哪裡啟動、貼上什麼 |
 | `dispatch.host_min_gb`、`remote_must_be_fresh_minutes`、`launch_env` | 磁碟下限、多久內要 fetch 過、工程師的環境變數 |
 | `coordinator.*` | 心跳、換手門檻 |
-| `monitor.*` | 喚醒與逾時分鐘 |
+| `monitor.batch_minutes`、`wake_retry_minutes`、`stale_minutes` | 不急的事件最久等幾分鐘才喚醒；沒送成或結果不明時隔幾分鐘再送（急件沒送成時每一輪都再看一次畫面）；事件放幾分鐘沒有統籌處理就請使用者開統籌 |
+| `monitor.engineer_waiting_minutes`、`prompt_blocked_minutes` | 工程師回合結束沒留言、停在確認框，各過幾分鐘成為事件 |
+| `monitor.round_seconds` | `D events run` 一輪的總時限，預設 180、至少 90；其中 75 秒留給讀畫面、送字與記錄，其餘給抓快照（最多 120） |
 
 ## 審查
 

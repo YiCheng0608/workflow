@@ -3,6 +3,7 @@
 import json
 import plistlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -376,6 +377,14 @@ class Draft(Rounds):
         self.assertIn("還沒送出的文字", self.err)
         self.assertNotIn("我打到一半", self.err)
         self.assertIn("orca terminal send", self.cli("notify", "--url", url, "--terminal", "term_b", "--screen-file", plain))
+        from devflow.dispatch import record_path
+        record = record_path(self.logs, 5)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text("{}", encoding="utf-8")
+        send = ("dispatch-send", 5, "--task-file", self.task_file(), "--terminal", "term_b", "--screen-file")
+        self.cli(*send, draft, code=1)
+        self.assertIn("還沒送出的文字", self.err)
+        self.assertIn("orca terminal send", self.cli(*send, plain))
         self.assertIn("還沒送出的文字", self.cli("events", "woke", "--screen-file", draft, code=1))
         self.cli("events", "woke", "--screen-file", plain)
         for blank in ("", "  ", None):
@@ -390,5 +399,10 @@ class Manual(Rounds):
         self.assertEqual(plist["ProcessType"], "Interactive")
         self.assertIn("PATH", plist["EnvironmentVariables"])
         self.assertNotRegex(text, r"/Users/|/home/")
+        if shutil.which("systemd-analyze"):
+            service, timer = re.findall(r"```ini\n(.*?)```", text, re.S)
+            files = [self.write("devflow-x.service", re.sub(r"\{\{PYTHON\}\}", sys.executable, service).replace("{{", "/").replace("}}", "")), self.write("devflow-x.timer", timer)]
+            done = subprocess.run(["systemd-analyze", "verify", *files], capture_output=True, text=True)
+            self.assertNotIn("devflow-x", done.stderr)
         for words in ("定時連 GitHub", "launchctl bootout", "systemctl --user disable --now", "crontab -e", "launchctl print", "list-timers", "不會自己"):
             self.assertIn(words, text)
