@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """從安裝到換手的整條流程，在一個暫存專案依序跑過：python3 tests/dev-workflow/simulate.py [Skill 目錄]。
 
-git 是真的，遠端是暫存區的 bare repo；CI 結論由在那個 commit 執行檢查得出；GitHub 的回應用本機 JSON 代替。不連網，不碰使用者的檔。
+git 是真的，遠端是暫存區的 bare repo；CI 結論由在那個 commit 執行檢查得出；GitHub 的回應用本機 JSON 與假的 gh 代替。不連網，不碰使用者的檔。
 每一步核對離開碼與輸出；全部符合才刪暫存區。"""
 
 import datetime, hashlib, json, os, shlex, shutil, subprocess, sys, tempfile, time
@@ -177,6 +177,23 @@ D('doctor', 'doctor')
 D('統籌開始', 'coordinator', 'start', '--terminal', 't1')
 D('第二個統籌被拒', 'coordinator', 'start', '--terminal', 't2', '--session', 'other', code=1, has='已有統籌')
 T = root.parent / 'app-worktrees'
+
+print('== 一個命令抓快照')
+issue(2, '抓快照')
+fake = box / 'fake-gh'
+fake.write_text(f"#!{sys.executable}\nimport json, os, sys\na = sys.argv[1:]\nd = json.load(open(os.environ['GH_DATA']))\n"
+                "k = 'merged' if 'merged' in a else {'issue': 'issues', 'pr': 'prs', 'run': 'runs'}[a[0]]\n"
+                "sys.exit('HTTP 502') if k == os.environ.get('GH_FAIL') else print(json.dumps(d[k]))\n")
+fake.chmod(0o755)
+(box / 'gh.json').write_text(json.dumps({'issues': [issues[2]], 'prs': [], 'merged': [], 'runs': runs}))
+ge = {'DEVFLOW_TOOL_GH': str(fake), 'GH_DATA': str(box / 'gh.json')}
+D('抓快照並匯入', 'snapshot', 'fetch', e=ge, has='issues 1、prs 0、merged 0、runs 1、')
+shot = home / 'app-data/logs/snapshot.json'
+old = shot.read_bytes()
+D('查詢失敗不換快照', 'snapshot', 'fetch', e={**ge, 'GH_FAIL': 'prs'}, code=2, has='HTTP 502')
+if shot.read_bytes() != old:
+    fails.append('失敗後的快照')
+issues.pop(2)
 
 print('== 主線還沒有 CI')
 keep, runs[:] = (list(runs), [])

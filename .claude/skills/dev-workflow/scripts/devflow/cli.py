@@ -56,7 +56,7 @@ def cmd_install(args) -> int:
 
 
 def build() -> Parser:
-    parser = Parser(prog="devflow.py", description="需求到發布的開發流程工具：標準庫、離線，不對外寫入。")
+    parser = Parser(prog="devflow.py", description="需求到發布的開發流程工具：只用標準庫，不對外寫入。只有 snapshot fetch 會連網（用 gh 唯讀查詢），其他命令都離線。")
     parser.add_argument("--project", help="專案根目錄；預設 $DEVFLOW_PROJECT，再來從目前目錄往上找")
     parser.add_argument("--now", help="以這個 ISO 時間判定（測試與重播用）")
     parser.add_argument("--version", action="version", version=__version__)

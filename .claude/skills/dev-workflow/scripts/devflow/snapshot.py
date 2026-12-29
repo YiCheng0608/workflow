@@ -1,44 +1,65 @@
-"""GitHub 的唯讀快照。這個工具不連網：`snapshot commands` 印出要跑的 gh 唯讀命令，代理跑完把
-JSON 交給 `snapshot import`，其他檢查只讀匯入後的檔。
+"""GitHub 的唯讀快照。`snapshot fetch` 是整個工具唯一會連網的命令：用 gh 既有的登入跑 `snapshot commands`
+那份唯讀查詢並匯入。沒有網路時在別處跑印出的命令，把 JSON 交給 `snapshot import`。其他檢查只讀匯入後的檔。
 
 快照記得每一份查詢完不完整。筆數到了查詢上限就是「未查完」；未查完時不判定「不存在」。"""
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 
-from .util import OK, REFUSED, SETUP, USAGE, DevflowError, epoch, iso, read_json, write_json
+from .util import OK, REFUSED, SETUP, USAGE, DevflowError, epoch, iso, locked, one_line, read_json, write_json
 
 FILE = "snapshot.json"
 LIMITS = {"issues": 200, "prs": 100, "merged": 50, "runs": 50, "board": 200}
 COMMENT_PAGE = 100
+FUTURE_SECONDS = 60  # 快照時間比現在晚多少以內還當成時鐘誤差
+FETCH_SECONDS = 120  # 整批查詢的時限
+NO_WORKFLOW = "could not find any workflows"  # gh run list 找不到那個 workflow 時的訊息
+_SECRETS = ((re.compile(r"(?i)authorization:\s*(?:\w+\s+)?\S+|bearer\s+\S+|gh[a-z]_[\w.-]+|github_pat_[\w.-]+|[0-9a-f]{40,}"), "<遮蔽>"),
+            (re.compile(r"://[^/\s]+@"), "://<遮蔽>@"))
 ISSUE_FIELDS = "number,title,state,url,body,labels,milestone,comments"
 PR_FIELDS = ("number,title,state,url,body,labels,headRefName,headRefOid,baseRefName,isDraft,"
              "mergeStateStatus,statusCheckRollup,mergeCommit,mergedAt,comments")
 
 
-def commands(p) -> list[list[str]]:
+def queries(p) -> list[tuple[str, list[str]]]:
+    """（快照的哪一份, gh 命令）；threads 是單張。"""
     repo = p["github_repo"]
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         raise DevflowError("github_repo 要設成 owner/name", SETUP)
     r = ["--repo", repo]
     out = [
-        ["gh", "issue", "list", *r, "--state", "open", "--limit", str(LIMITS["issues"]), "--json",
-         ISSUE_FIELDS + ",blockedBy"],
-        ["gh", "pr", "list", *r, "--state", "open", "--limit", str(LIMITS["prs"]), "--json", PR_FIELDS],
-        ["gh", "pr", "list", *r, "--state", "merged", "--limit", str(LIMITS["merged"]), "--json", PR_FIELDS],
+        ("issues", ["gh", "issue", "list", *r, "--state", "open", "--limit", str(LIMITS["issues"]), "--json",
+                    ISSUE_FIELDS + ",blockedBy"]),
+        ("prs", ["gh", "pr", "list", *r, "--state", "open", "--limit", str(LIMITS["prs"]), "--json", PR_FIELDS]),
+        ("merged", ["gh", "pr", "list", *r, "--state", "merged", "--limit", str(LIMITS["merged"]), "--json", PR_FIELDS]),
     ]
-    out += [["gh", "run", "list", *r, "--branch", branch, "--event", "push", "--workflow", p["review"]["base_ci_workflow"],
-             "--limit", str(LIMITS["runs"]), "--json", "databaseId,headSha,status,conclusion,createdAt,url,headBranch"]
-            for branch in (p["base_branch"], *p["integration_branches"])]
+    out += [("runs", ["gh", "run", "list", *r, "--branch", branch, "--event", "push", "--workflow", p["review"]["base_ci_workflow"],
+                      "--limit", str(LIMITS["runs"]), "--json", "databaseId,headSha,status,conclusion,createdAt,url,headBranch"])
+            for branch in _branches(p)]
     if p["project_number"]:
-        out.append(["gh", "project", "item-list", str(p["project_number"]), "--owner", repo.split("/")[0],
-                    "--limit", str(LIMITS["board"]), "--format", "json"])
+        out.append(("board", ["gh", "project", "item-list", str(p["project_number"]), "--owner", repo.split("/")[0],
+                              "--limit", str(LIMITS["board"]), "--format", "json"]))
     if p["governance_issue"]:
-        out.append(["gh", "issue", "view", str(p["governance_issue"]), *r, "--json", ISSUE_FIELDS])
+        out.append(("threads", ["gh", "issue", "view", str(p["governance_issue"]), *r, "--json", ISSUE_FIELDS]))
     return out
+
+
+def commands(p) -> list[list[str]]:
+    return [argv for _, argv in queries(p)]
+
+
+def _branches(p) -> list[str]:
+    return [p["base_branch"], *p["integration_branches"]]
 
 
 def _rows(value, name: str) -> list[dict]:
@@ -66,18 +87,24 @@ def _threads(rows: list[dict], name: str) -> list[dict]:
 
 
 def build(files: dict, threads: list[Path], fetched_at: float) -> dict:
+    """從 gh 輸出的檔組出快照；runs 是一串檔。"""
+    values = {k: [read_json(x, "--runs ") for x in v] if k == "runs" else read_json(v, f"--{k} ") for k, v in files.items()}
+    return assemble(values, [read_json(x, "--thread ") for x in threads], fetched_at)
+
+
+def assemble(values: dict, threads: list, fetched_at: float) -> dict:
+    """從 gh 輸出的內容組出快照；沒有的那一份是未查完。"""
     snap = {"fetched_at": iso(fetched_at), "complete": {}}
     for key in LIMITS:
-        given = files.get(key)
-        if given is None:
+        value = values.get(key)
+        if key not in values:
             snap[key], snap["complete"][key] = [], False
             continue
         if key == "runs":  # 每個長期分支一份
-            parts = [_rows(read_json(x, "--runs "), "--runs") for x in given]
+            parts = [_rows(x, "--runs") for x in value]
             snap[key] = [r for part in parts for r in part]
             snap["complete"][key] = all(len(part) < LIMITS[key] for part in parts)
             continue
-        value = read_json(given, f"--{key} ")
         if key == "board":
             total = value.get("totalCount") if isinstance(value, dict) else None
             rows = _rows(value.get("items") if isinstance(value, dict) else None, "--board")
@@ -89,12 +116,132 @@ def build(files: dict, threads: list[Path], fetched_at: float) -> dict:
         snap["complete"][key] = complete
     # gh issue view／pr view 會讀完全部留言，蓋過清單裡只讀一頁的那份
     snap["threads"] = []
-    for path in threads:
-        row = read_json(path, "--thread ")
+    for row in threads:
         one = _threads(_rows([row], "--thread"), "--thread")[0]
         one["comments_complete"] = _authored(row.get("comments"))
         snap["threads"].append(one)
     return snap
+
+
+def _gh_env(p) -> dict:
+    """登入交給 gh。拿掉會讓 gh 印出請求內容或在 JSON 上色的變數，也不讓它停下來問。"""
+    env = {k: v for k, v in p.env.items() if k not in ("GH_DEBUG", "DEBUG", "GH_FORCE_TTY", "CLICOLOR_FORCE")}
+    return {**env, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+
+
+def _stop(proc: subprocess.Popen) -> None:
+    """收掉還在跑的查詢與它開的子程序。"""
+    if proc.poll() is None:
+        try:
+            if hasattr(os, "killpg"):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            proc.kill()
+        proc.wait()
+
+
+def _said(file) -> str:
+    """gh 的錯誤訊息，像權杖或帳密的字遮掉。"""
+    file.seek(0)
+    text = file.read().decode("utf-8", "replace")
+    for pattern, shown in _SECRETS:
+        text = pattern.sub(shown, text)
+    return one_line(text, 300)
+
+
+def _branch(argv: list[str]) -> str:
+    return argv[argv.index("--branch") + 1]
+
+
+def _run_all(p, todo: list[tuple[str, list[str]]], seconds: float) -> tuple[list, set[int]]:
+    """同時跑每個查詢，回傳（依序的 JSON, 還沒有 CI 的是第幾個）；其他任何一個不成就收掉其餘的並丟 DevflowError。
+    不經 shell，輸出不落地成有名字的檔。"""
+    from . import dispatch  # dispatch 也用這個模組
+
+    gh, env, jobs, absent = p.tool("gh"), _gh_env(p), [], set()
+    try:
+        for key, argv in todo:
+            out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+            try:
+                proc = subprocess.Popen([gh, *argv[1:]], cwd=p.root, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                        start_new_session=True)
+            except OSError as e:
+                out.close()
+                err.close()
+                raise DevflowError(f"執行不了 gh（{e.strerror}）", SETUP) from None
+            jobs.append((f"{key}（{shlex.join(argv[:3])}）", proc, out, err))
+        end = time.monotonic() + seconds
+        while True:
+            codes = [proc.poll() for _, proc, _, _ in jobs]
+            bad = {}  # 同一個原因只印一次
+            for i, ((name, _, _, err), code) in enumerate(zip(jobs, codes)):
+                if code and i not in absent:
+                    said = _said(err)
+                    # gh 說找不到，本機剛 fetch 的那個分支也確定沒有 workflow 檔：還沒有 CI，不是查詢失敗
+                    if todo[i][0] == "runs" and NO_WORKFLOW in said and dispatch._no_workflows(p, _branch(todo[i][1])):
+                        absent.add(i)
+                    else:
+                        bad.setdefault(f"exit {code}，{said or '沒有訊息'}", []).append(name)
+            if bad:
+                raise DevflowError("查詢失敗：" + "；".join(f"{'、'.join(names)}：{why}" for why, names in bad.items()), SETUP)
+            if None not in codes:
+                break
+            if time.monotonic() > end:
+                late = "、".join(name for (name, *_), code in zip(jobs, codes) if code is None)
+                raise DevflowError(f"查詢超過 {seconds:g} 秒沒有結束：{late}", SETUP)
+            time.sleep(0.05)
+        values = []
+        for i, (name, _, out, _) in enumerate(jobs):
+            if i in absent:
+                values.append(None)
+                continue
+            out.seek(0)
+            try:
+                values.append(json.loads(out.read().decode("utf-8-sig")))
+            except ValueError:
+                raise DevflowError(f"{name} 的輸出不是有效的 JSON", SETUP) from None
+        return values, absent
+    finally:
+        for _, proc, out, err in jobs:
+            _stop(proc)
+            out.close()
+            err.close()
+
+
+def fetch(p, now: float, seconds: float = FETCH_SECONDS) -> tuple[dict, list[str]]:
+    """連網跑 commands(p) 的唯讀查詢，回傳（快照, 說明）；不寫檔。now 是開始查詢的時間，也是快照的取得時間。
+    每個查詢都會跑；確定還沒有 workflow 檔的分支沒有 CI 可查，runs 標未查完，其他不成的一律丟 DevflowError。"""
+    todo, notes, values, threads = queries(p), [], {}, []
+    found, absent = _run_all(p, todo, seconds)
+    for i, ((key, argv), value) in enumerate(zip(todo, found)):
+        if i in absent:
+            notes.append(f"{_branch(argv)} 還沒有 workflow 檔，沒有 CI 可查")
+        elif key == "threads":
+            threads.append(value)
+        elif key == "runs":
+            values.setdefault(key, []).append(value)
+        else:
+            values[key] = value
+    try:
+        snap = assemble(values, threads, now)
+    except DevflowError as e:
+        raise DevflowError(f"gh 的輸出不對：{e}", SETUP) from None
+    if absent:
+        snap["complete"]["runs"] = False
+    return snap, notes
+
+
+def newer(path: Path, at: float, now: float) -> str:
+    """path 那份快照比 at 新時是它的取得時間，不然是 ""。讀不懂的、時間在未來而不能用的不算。"""
+    try:
+        doc = read_json(path, "快照") if path.is_file() else None
+    except DevflowError:
+        return ""
+    text = doc.get("fetched_at") if isinstance(doc, dict) else None
+    there = epoch(text)
+    return text if there is not None and at < there <= now + FUTURE_SECONDS else ""
 
 
 class Snapshot:
@@ -103,10 +250,10 @@ class Snapshot:
         self.at = epoch(self.doc.get("fetched_at"))
         self.age = None if self.at is None else now - self.at
         if doc is None:
-            self.problem = "沒有快照（先跑 snapshot commands 與 snapshot import）"
+            self.problem = "沒有快照（先跑 snapshot fetch；沒有網路時用 snapshot commands 與 snapshot import）"
         elif self.at is None:
             self.problem = "快照沒有時間"
-        elif self.age < -60:
+        elif self.age < -FUTURE_SECONDS:
             self.problem = f"快照時間在未來：{self.doc['fetched_at']}"
         elif self.age > max_age_minutes * 60:
             self.problem = f"快照是 {int(self.age // 60)} 分鐘前的，超過 {max_age_minutes} 分鐘"
@@ -171,6 +318,51 @@ def cmd_commands(args) -> int:
     return OK
 
 
+def _save(p, logs: Path, snap: dict, now: float) -> int:
+    try:
+        write_json(logs / FILE, snap)
+    except OSError as e:
+        raise DevflowError(f"寫不進 {logs / FILE}（{e.strerror or type(e).__name__}）。快照沒有更新。"
+                           "在代理的沙箱裡時跑 devflow.py preflight 看要開放哪些位置", SETUP) from None
+    state = Snapshot(snap, now, p["snapshot_max_age_minutes"])
+    print(f"快照 {snap['fetched_at']}：" + "、".join(
+        f"{k} {len(snap[k])}{'' if state.complete(k) else '（未查完）'}" for k in LIMITS if k != "board" or p["project_number"] or snap[k])
+        + f"、單張 {len(snap['threads'])}")
+    if state.problem:
+        print(state.problem)
+        return REFUSED
+    return OK
+
+
+def cmd_fetch(args) -> int:
+    if not 0 < args.timeout < float("inf"):
+        raise DevflowError("--timeout 要是正的秒數", USAGE)
+    began = time.time()
+    p = args.p()
+    logs = p.claim()
+    for name in ("SIGTERM", "SIGHUP"):  # 被外面中止時也要走到收掉子程序的那一步
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:  # nohup 忽略的照舊忽略
+            signal.signal(number, lambda got, _: sys.exit(128 + got))
+    try:
+        snap, notes = fetch(p, args.now, args.timeout)
+    except DevflowError as e:
+        hint = "主線還沒有 workflow 檔時，先跑一次完整的 git fetch 再試。" if NO_WORKFLOW in str(e) else ""
+        raise DevflowError(f"{e}\n快照沒有更新。{hint}沒有網路時改在別處跑 snapshot commands 印的命令，再用 snapshot import 匯入", e.code) from None
+    for line in notes:
+        print(line)
+    try:
+        with locked(logs, "snapshot"):  # 同時跑的 fetch 依序比對再寫，較舊的不蓋掉較新的
+            if at := newer(logs / FILE, epoch(snap["fetched_at"]), args.now + time.time() - began):
+                print(f"現有的快照較新（{at}），這次 {snap['fetched_at']} 開始抓的沒有寫入")
+                return OK
+            return _save(p, logs, snap, args.now)
+    except BrokenPipeError:
+        raise
+    except OSError as e:
+        raise DevflowError(f"寫不進 {logs}（{e.strerror or type(e).__name__}）。快照沒有更新", SETUP) from None
+
+
 def cmd_import(args) -> int:
     p = args.p()
     files = {k: Path(getattr(args, k)) for k in LIMITS if k != "runs" and getattr(args, k)}
@@ -200,22 +392,17 @@ def cmd_import(args) -> int:
                 "fetched_at": iso(min(at, old.at))}
     else:
         snap = build(files, threads, at)
-    write_json(logs / FILE, snap)
-    state = Snapshot(snap, args.now, p["snapshot_max_age_minutes"])
-    print(f"快照 {snap['fetched_at']}：" + "、".join(
-        f"{k} {len(snap[k])}{'' if state.complete(k) else '（未查完）'}" for k in LIMITS if k != "board" or p["project_number"] or snap[k])
-        + f"、單張 {len(snap['threads'])}")
-    if state.problem:
-        print(state.problem)
-        return REFUSED
-    return OK
+    return _save(p, logs, snap, args.now)
 
 
 def register(sub) -> None:
-    c = sub.add_parser("snapshot", help="GitHub 快照：印要跑的唯讀命令、匯入結果")
+    c = sub.add_parser("snapshot", help="GitHub 快照：抓取、印要跑的唯讀命令、匯入結果")
     s = c.add_subparsers(dest="sub", required=True)
+    f = s.add_parser("fetch", help="連網：用 gh 既有的登入跑 commands 那份唯讀查詢並匯入")
+    f.add_argument("--timeout", type=float, default=FETCH_SECONDS, metavar="秒", help=f"整批查詢的時限，預設 {FETCH_SECONDS}")
+    f.set_defaults(run=cmd_fetch)
     s.add_parser("commands", help="印出 gh 唯讀命令").set_defaults(run=cmd_commands)
-    i = s.add_parser("import", help="匯入 gh 的 JSON 輸出")
+    i = s.add_parser("import", help="離線：匯入 gh 的 JSON 輸出")
     for key in LIMITS:
         i.add_argument(f"--{key}", **({"action": "append", "default": [], "help": "每個長期分支一份，可重複"} if key == "runs" else {}))
     i.add_argument("--thread", action="append", default=[], help="gh issue view／pr view 的輸出，可重複")

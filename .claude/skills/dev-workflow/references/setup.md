@@ -23,7 +23,22 @@
 5. `D doctor`：`problems` 是空的（exit 0）才算好；`warnings` 逐項看過；`treated_as_docs` 是目前會當成文件、不要求 Issue 的位置，不該有程式目錄。它看設定與檔案，看不到 Codex 核可了沒，也不會連到 GitHub 核對檢查名稱。
    用 Codex 時再照下面的[Codex 的沙箱](#codex-的沙箱)決定要開放哪些位置。
 6. 用 PR 把 `.devflow/`、專案裡的 Skill 與 hook 設定合併進主線，再派工。
-7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時 `snapshot commands` 印的 `gh run list` 會失敗，匯入時不給 `--runs`，檢查前先跑一次完整的 `git fetch`。
+7. GitHub 的主線規則：要求 `review.required_checks`、只收 merge commit、禁止強推。這是對外操作，由使用者決定。主線還沒有任何 workflow 檔時，`merge-check` 對主線 CI 只提醒，PR 自己的必要檢查與審查照舊；這時先跑一次完整的 `git fetch`，再跑 `D snapshot fetch`：它照樣查每個長期分支的 CI，只有 `gh` 回報找不到 workflow、本機剛 fetch 的那個分支也沒有 workflow 檔時，才當成那個分支還沒有 CI，`runs` 標「未查完」；其他失敗一律不換快照。手動匯入時 `gh run list` 會失敗，那個分支不給 `--runs`。
+
+## 更新 GitHub 快照
+
+| 命令 | 連網 | 做什麼 |
+| --- | --- | --- |
+| `D snapshot fetch` | 會 | 同時跑 `D snapshot commands` 列的每個唯讀 `gh` 查詢並匯入；用 `gh` 既有的登入，不寫入 GitHub，不讀也不存權杖 |
+| `D snapshot commands` | 不會 | 印出那份 `gh` 命令 |
+| `D snapshot import …` | 不會 | 匯入那些命令的輸出檔 |
+
+- 有網路時用 `D snapshot fetch`。先用 `gh auth status` 確認已登入；有設看板時，登入要有讀 Projects 的權限。
+- 任何一個查詢失敗、沒登入、輸出不是 JSON，或整批超過 `--timeout`（預設 120 秒）：exit 2、印原因，原有的快照不變。
+- 筆數到查詢上限時照常匯入，標「未查完」。
+- 開始抓之後，別的命令已寫入更新的快照時，保留較新的那份並印出說明（exit 0）。
+- 快照整份換新，之前用 `--add` 補的單張要重新補。
+- 沒有網路時：在有網路的地方跑 `D snapshot commands` 印的每個命令，各存成檔，再用 `D snapshot import` 匯入：清單依序給 `--issues`、`--prs`、`--merged`、`--runs`、`--board`，`gh issue view` 的輸出給 `--thread`。
 
 ## Codex 的 hook 核可
 
@@ -54,7 +69,7 @@
    - 開放 `.git` 等於讓代理能改 Git 設定與 `.git/hooks`，之後在沙箱外跑 git 也會用到。不想開放時，要寫 `.git` 的命令由使用者自己跑。
    - `paths.task_dir` 預設是家目錄，不要開放整個家目錄：用 `--issue` 只列一張單的暫存，或把 `paths.task_dir` 設成專用目錄。
 3. 一律帶 `-c approval_policy=never`。`codex exec` 的預設可能是 `on-request` 加自動審查（`approvals_reviewer=auto_review`）：沙箱外的命令會自動放行，不會問人。`codex exec resume` 不沿用前一次的 `-s` 與 `--add-dir`，要重新帶，而且寫在 `resume` 前面。
-4. `gh`、連到 GitHub 的 `git fetch` 與 `git push` 要網路，由使用者在自己的終端機跑，把輸出存成檔給代理匯入。
+4. `D snapshot fetch`、`gh`、連到 GitHub 的 `git fetch` 與 `git push` 要網路，由使用者在自己的終端機跑。代理要自己更新快照時，由使用者把 `D snapshot commands` 的輸出存成檔給它匯入。
 
 ## 位置怎麼找
 
