@@ -4,8 +4,9 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`（3.9.6），macOS | 258 項通過 |
-| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過 |
+| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 295 項 |
+| 同上（3.9.6），macOS | 282 項通過（`e908273`）；之後在本機只跑改到的測試檔，全套看 CI |
+| `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過（1.1.0） |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
 | GitHub Actions `CI`：Python 3.9 與 3.12 的測試與模擬，ubuntu-24.04 | 通過，沒有跳過的項目；1.1.0 的執行見 [PR #4](https://github.com/YiCheng0608/workflow/pull/4)，1.0.0 見[實際接通](#實際接通) |
 | `python3.12 -B tests/dev-workflow/compare_stock_lab.py <stock-lab>` | 預設設定（用 `stock-lab` 範本）和 stock-lab 自己的程式：原比對 17,218 筆不同 0，追加的 AC 寫法 4,808 筆不同 0（stock-lab `a5dbbbe5`）。`strict` 開啟時原比對多擋 2,406 筆（只寫「通過」2,400、上線後 6），追加的多擋 1,946 筆，沒有少擋。引用的 6 列 GUARDRAILS 強制手段仍是「無」。hook 的 300 筆命令交給兩邊判斷：stock-lab 擋的這裡都擋，另外多擋直接推主線、API 合併、寫狀態檔等 |
@@ -23,6 +24,7 @@
 | Skill 裡沒有寫死的本機路徑、只用標準庫、不用網路模組 | `test_paths.Source` |
 | 唯一統籌、換手、承諾、事件、留言、巡邏 | `test_coordination` |
 | 驗收、派工、衝突、名額、PR、合併、結案、防再犯 | `test_delivery` |
+| 換手條件自動偵測：只算主對話、Claude Code 與 Codex 的紀錄、手動參數優先、讀不到不當成 0 次 | `test_compaction` |
 | 沿用審查：update-branch 後放行並鎖新 HEAD；一般 commit、本機併、別的分支、網頁改檔、改寫歷史、丟掉審過的 commit、新 HEAD 的 CI 沒綠、嚴格模式都拒絕；高風險檔與整合分支同樣適用 | `test_delivery` 的 `ReusedReview`、`ReusedReviewOnIntegration`、`StrictReview`、`RiskyMerge` |
 | 只靠人守的規則兩種模式：同一個動作 `strict` 拒絕、預設印提醒並照做。涵蓋派工、合併、留言、承諾、事件、換手、結案、防再犯、發布、研究、hook | 各檔用 `Flow.by_hand` 的測試、`HookCase.noted`、`StrictIntake`、`StrictPullRequest`、`StrictMerge` |
 | 預設模式仍拒絕的關卡：獨立審查 label、統籌審查、CI、HEAD、授權、冒用統籌標記、出站檢查、刪資料與 volume prune、tag 自己的 CI、當日驗不完的 AC、驗證段重跑 | `RiskyMerge`、`Merge`、`Close`、`Authorize`、`Hook`、`Release`、`Dispatch`、`Research` |
@@ -99,6 +101,24 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 專案信任後的每次執行（不論核可沒有）都有一則警告 `clamping SessionEnd hook timeout to 3s`：設定寫 60 秒，Codex 只給 3 秒。沒信任時不載入，也就沒有這則。上面的任務 worktree 對照裡，SessionEnd 有在時限內記下 session 結束。
 
 `gh` 與 `docker` 換成只記錄的替身，擋下的命令都沒有執行到它們，遠端主線沒有變。
+
+## 換手條件自動偵測
+
+2026-12-29，macOS，`task/11-handoff-detect` 的 `75c14c2`（量欄位的幾次在實作之前）。
+
+**真的 session、真實模型**，暫存專案與暫存資料目錄，登入用本機帳號：
+
+| 代理 | 做法 | 結果 |
+| --- | --- | --- |
+| Claude Code 2.1.358，claude-haiku-5-5，`claude -p` | 只記欄位名稱的 hook；主對話 `/compact`，子代理調低 `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` 觸發自動壓縮 | `PostCompact` 收到 `compact_summary`、`cwd`、`hook_event_name`、`prompt_id`、`session_id`、`transcript_path`、`trigger`；子代理的 `session_id` 與 `transcript_path` 和父 session 相同，多 `agent_id`、`agent_type` |
+| 同上 | `hook-config --write` 接上後，由模型執行 `patrol` | 只有子代理壓縮 1 次：「壓縮 0 次」；再加主對話 1 次：「壓縮 1 次」；另一個 session 主對話 2 次、子代理 1 次：「壓縮 2 次」、exit 10。三次都讀到 context |
+| Codex 0.180.0，`codex exec`，`workspace-write` | 調低 `model_auto_compact_token_limit` 觸發，不接 hook，由模型執行 `patrol` | 「壓縮 3 次」、exit 10，和當時 rollout 的 `compacted` 列數相同，剛壓縮完所以 context 讀不到；沒壓縮的 session 是「壓縮 0 次」、讀到 context。子代理的壓縮寫在它自己的 rollout |
+
+**模擬**：`test_compaction` 用假的 hook 輸入與對話紀錄，沒有模型。拿掉 `agent_id` 判別、子代理列判別、格式不認得的拒絕、`PostCompact` 註冊、hook 紀錄的去重、對話紀錄的 `uuid` 去重，六處各自讓對應的測試變紅。
+
+專案與個人都接了 hook 時，獨立審查以真的 Claude Code 2.1.358、隔離的 `HOME`、**模擬模型**量到同一次壓縮記兩列。去重之後的 `1ca59a3` 由複核以同樣的環境重測，兩處都接 hook、每次壓縮仍記兩列：壓縮 1 次讀到「壓縮 1 次」、exit 0，再壓縮 1 次讀到「壓縮 2 次」、exit 10；把對話紀錄移走、只剩 hook 時結果相同。只有兩次的摘要逐字相同、又讀不到對話紀錄時會少算（2 次讀成 1 次）。對應的測試是 `test_project_and_personal_hooks_count_one_compaction_once`。
+
+沒有測：主對話的自動壓縮（只用 `/compact`）、context 真的超過門檻（只有模擬）、互動畫面的 Codex、Windows。
 
 ## 實際接通
 

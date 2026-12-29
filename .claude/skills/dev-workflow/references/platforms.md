@@ -10,3 +10,19 @@
 | 沒有 Orca | `dispatch.backend` 設 `git`：worktree 建在 `paths.worktree_dir`（預設在管理 checkout 旁），自己開 terminal。換手、喚醒、`notify`、`dispatch-send`、`review-launch` 改印在哪裡啟動、貼上什麼；畫面由貼的人看，`--screen-file` 可省 |
 | 只有一個 session | 流程不變：同一個人先後當統籌與工程師，審查另開全新的 session |
 | macOS | 部分目錄是連結（例如暫存目錄）；結案會拒絕經過連結的 `--extra-dir`，給實際路徑 |
+
+## 換手條件的兩個數字
+
+`D patrol` 與 `D coordinator beat` 自己讀，只算主對話；`--compactions`、`--context` 有給就用給的。讀不到時印「讀不到」與原因，不當成 0，也不影響其他判定，要自己看畫面後用參數給。
+
+| 代理 | 壓縮次數 | context |
+| --- | --- | --- |
+| Claude Code（2.1.358 實測） | 對話紀錄 `projects/*/<session>.jsonl` 的 `compact_boundary`，與 `PostCompact` hook 記的次數，取大的。子代理壓縮時 hook 的 `session_id`、`transcript_path` 都是父 session 的，只多 `agent_id`、`agent_type`；有 `agent_id` 的不算。專案與個人都接了 hook 時同一次會記兩列，以摘要的雜湊認出是同一次；沒有摘要的列最多合起來算 1 次 | 對話紀錄最後一次呼叫的 `input_tokens`＋`cache_read_input_tokens`＋`cache_creation_input_tokens` |
+| Codex（0.180.0 `codex exec` 實測） | `sessions/*/*/*/rollout-*-<session>.jsonl` 的 `compacted` 列；子代理有自己的 rollout，不會混進來。不用 hook，`hooks.json` 不必為此重新核可 | 同一份 rollout 最後一列不是 0 的 `last_token_usage.input_tokens`（已含快取） |
+| 其他代理 | 讀不到，手動給 | 讀不到，手動給 |
+
+- 找紀錄用的是 `D whoami` 印的 session。`DEVFLOW_SESSION` 或 `--session` 設成別的名稱時找不到，要手動給。
+- 位置跟著 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`；紀錄關掉或搬走時讀不到。
+- 從壓縮過的 session 分叉出來的新 session（Claude Code 的 `--fork-session`）會帶著原本的壓縮次數。
+- 剛壓縮完、還沒有新的呼叫時，context 讀不到，下一輪就有。
+- 已接上 hook 的專案要重跑 `D hook-config --provider claude --scope <project 或 user> --write` 才有 `PostCompact`；沒有它時只靠對話紀錄。
