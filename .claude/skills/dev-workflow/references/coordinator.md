@@ -36,6 +36,8 @@
 | `review：` | 統籌、獨立審查 | 有必修就修 |
 | `統籌承諾：` | 統籌 | 日後兌現 |
 
+更正或撤回前一則：另發一則同類型的留言，第一行在類型之後寫 `更正 <留言 id>`，例如 `決定：更正 <留言 id> 的第 2 步：改成…`、`決定：更正 <留言 id>：撤回，…`；不只寫在內文，不改舊留言。`決定：更正` 不是回覆提問時加 `--no-question`；更正過的提問，`決定：` 要附新舊兩則的連結，舊的那則才不再列為未回覆。
+
 一則只放一種。先留言，再讀對方畫面（orca 是 `orca terminal read --screen --json`，存成檔給 `--screen-file`），用 `D notify --url <留言連結> --terminal <handle>` 取得短訊命令；沒有 Orca 時它印要貼上的字，確認沒有確認框再貼。短訊只有連結，內容以留言為準。
 
 ## 承諾
@@ -54,10 +56,55 @@
 
 1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
 2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。
-3. 新統籌讀舊畫面與沒送出的草稿，有使用者交代就補到治理單，再關掉舊 terminal。
+3. 新統籌讀舊畫面，有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal。
 4. 沒接上：舊統籌 `D coordinator abort`。
 
 舊 session 之後每個寫入都會被拒，裝了 hook 時連其他工具也擋。
+
+### 換手空窗
+
+寫下換手標記後、舊 terminal 關閉前，使用者又在舊 terminal 說話時，舊統籌：
+
+1. 先回覆新統籌的 terminal（換手第 1 步開的那個），請使用者到那裡說。只是問進度就到此為止。
+2. 說的是決定或交代：寫成 `回報：換手空窗：<使用者說的話>`，留到治理單。跑 `D comment <治理單> --role engineer --body-file <檔>`，再跑它印的命令；hook 提醒改用 `--role coordinator` 時照送，那個角色與 `D notify` 這時都會被拒。
+   沒有治理單（`governance_issue` 是 0）：同樣的命令，留在那件事的 Issue 或 PR（PR 加 `--where pr`）；沒有對應的單就開一張：`gh issue create --title '換手空窗：<事>' --body-file <檔>`。
+3. 通知新統籌：讀新 terminal 的畫面，沒有確認框才送 `orca terminal send --terminal <新 handle> --text '請讀並處理：<連結>' --enter --wait-submit 30 --json`。沒有 Orca 時把 `請讀並處理：<連結>` 貼到新 terminal。
+4. 命令被 hook 擋下（新統籌已接手，或設了 `strict`）：不換方法重試，請使用者到新 terminal 再說一次。
+
+新統籌讀到後寫成 `決定：`，有治理單就同步本文。換手取消時由舊統籌在 `D coordinator abort` 之後做。
+
+## 接回 session
+
+重開機或 terminal 被關、session 還沒做完時用。先確認原 terminal 裡的程序已經結束；還在跑就回到那個 terminal，同一個 session 不開兩個程序。
+
+| 接回 | 先查 | 在哪裡跑 |
+| --- | --- | --- |
+| 統籌 | `D coordinator status` 印的 session 就是要接回的那個 | 專案的管理 checkout |
+| 工程師 | `D recover <issue>` 印的 session 與已落盤的成果；沒有 session 就看開工留言 | 該任務的 worktree |
+
+啟動時的參數不會全部沿用，要重帶。`<model>`、`<effort>` 取設定的 `agents.<代理>` 裡該角色的值，`model` 是空的就省略 `--model`；專案改過 `launch` 或 `coordinator_launch` 時，以設定的參數為準。
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| 統籌 | `claude --resume <session id> --model <model> --effort <effort> --autocompact 400k` | `codex resume <session id> --model <model> -c model_reasoning_effort=<effort>` |
+| 工程師 | `claude --resume <session id> --model <model> --effort <effort> --settings '{"permissions":{"additionalDirectories":["<任務檔的目錄>"]}}'` | `codex resume <session id> --model <model> -c model_reasoning_effort=<effort>` |
+
+- 工程師的命令前面加派工時的環境變數：`COMPOSE_PROJECT_NAME=task-<issue>` 與 `dispatch.launch_env` 的每一項（預設是 `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`）。
+- Codex 開啟時帶過 `-s`、`--add-dir`、`-c approval_policy=never` 的，接回也要帶，見 [Codex 的沙箱](setup.md#codex-的沙箱)。
+- 統籌接回後跑 `D coordinator beat --terminal <新 handle>`。印「已寫換手標記」時，新統籌沒有要接手才 `D coordinator abort`，再跑一次。
+- 已退役的統籌 session 不接回：`D coordinator status` 印的是別的 session，就是已由別人接手。
+- Claude 的 session 不用 Codex 接回，反過來也不行；改用另一種代理就開新 session，統籌照「換手」。
+
+## 壓縮時保留
+
+session 被壓縮時，摘要必須有：
+
+- Issue／PR 單號與目前步驟
+- 最近的使用者決定與留言連結
+- 等待中的事（CI、回報、審查、使用者）與對應的 terminal、worktree
+- 未兌現的承諾（`D commit list`）
+- 自己的 session id 與 terminal handle
+- 事件處理到哪個 seq（`D events list`）
 
 ## 記憶
 

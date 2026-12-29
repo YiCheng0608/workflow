@@ -1,6 +1,10 @@
 """統籌唯一性、心跳換手、承諾、事件游標、提問與決定、快照完整性。"""
 
 import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
 
 from flow import MARK, Flow
 from helper import NOW
@@ -78,6 +82,57 @@ class Coordinator(Flow):
         self.by_hand(lambda c: self.cli("coordinator", "handoff", code=c), "沒登記")
         self.cli("coordinator", "beat", code=1)
         self.assertIn("已寫換手標記", self.err)
+
+    def tell_the_successor(self, number, strict):
+        """手冊「換手空窗」：舊統籌留 `回報：換手空窗：`，新統籌的佇列看得到。回傳那個事件。"""
+        self.strict(strict)
+        self.snap()
+        self.cli("coordinator", "handoff")
+        said = self.write("said.md", "回報：換手空窗：使用者說 X 改用 B")
+        self.cli("comment", number, "--role", "coordinator", "--body-file", said, code=1)
+        self.assertIn("已寫換手標記", self.err)
+        self.cli("notify", "--url", f"https://github.com/o/app/issues/{number}#issuecomment-9", "--terminal", "term_b", code=1)
+        self.assertIn("已寫換手標記", self.err)
+        out = self.cli("comment", number, "--role", "engineer", "--body-file", said)
+        self.assertNotIn("人工核對", out)
+        command = shlex.split(out)
+        self.assertEqual(command[:4], ["gh", "issue", "comment", str(number)])
+        note = self.comment(number, Path(command[-1]).read_text(encoding="utf-8"))
+        rows = self.threads if number == 1 else self.gh["issues"]
+        next(t for t in rows if t["number"] == number)["comments"].append(note)
+        self.assertEqual(self.old_session(out).returncode, 2 if strict else 0)
+        self.assertEqual(self.old_session(f"gh issue create --title '換手空窗：X' --body-file {shlex.quote(str(said))}").returncode, 0)
+        send = "orca terminal send --terminal term_b --text '請讀並處理：{}' --enter --wait-submit 30 --json"
+        done = self.old_session(send.format(note["url"]))
+        self.assertEqual((done.returncode, done.stdout), (0, ""))
+        new = {"env": {"DEVFLOW_SESSION": "coord-2"}}
+        self.cli("coordinator", "take-over", "coord-1", "--terminal", "term_b", **new)
+        self.assertEqual(self.old_session(out).returncode, 2)
+        self.snap()
+        self.cli("events", "poll", **new)
+        self.assertIn(note["url"], self.cli("events", "list", **new))
+        return next(e for e in self.lines("events.jsonl") if e.get("url") == note["url"])
+
+    def old_session(self, command):
+        doc = {"session_id": "coord-1", "cwd": str(self.root), "tool_name": "Bash", "tool_input": {"command": command}}
+        return subprocess.run([sys.executable, "-B", str(self.script), "--now", NOW, "hook"], cwd=self.root, env=self.env,
+                              input=json.dumps(doc), capture_output=True, text=True, encoding="utf-8")
+
+    def test_words_said_during_the_handoff_reach_the_successor(self):
+        self.assertEqual(self.tell_the_successor(1, strict=False)["tier"], "urgent")
+
+    def test_words_said_during_the_handoff_reach_the_successor_when_strict(self):
+        self.assertEqual(self.tell_the_successor(1, strict=True)["tier"], "urgent")
+
+    def test_without_a_governance_issue_the_words_go_to_the_task(self):
+        f = self.root / ".devflow" / "workflow.json"
+        f.write_text(json.dumps({**json.loads(f.read_text(encoding="utf-8")), "governance_issue": 0}), encoding="utf-8")
+        self.gh["issues"], self.threads = [self.issue(5)], []
+        self.tell_the_successor(5, strict=False)
+
+    def test_a_resumed_coordinator_registers_its_new_terminal(self):
+        self.cli("coordinator", "beat", "--terminal", "term_new")
+        self.assertIn("在線：coord-1（terminal term_new", self.cli("coordinator", "status"))
 
     def test_heartbeat_reports_the_handoff_conditions(self):
         self.assertIn("壓縮 2 次", self.cli("coordinator", "beat", "--compactions", 2, code=10))
@@ -248,6 +303,32 @@ class Talk(Flow):
         self.gh["issues"] = [self.issue(5, comments=[q])]
         self.snap()
         self.assertIn(q["url"], self.cli("questions", code=1))
+
+
+    def test_a_correction_names_the_comment_in_the_first_line(self):
+        said = [("engineer", "提問：更正 9：選 A 或 C？"), ("engineer", "回報：更正 9：跑了 12 項"), ("coordinator", "決定：更正 9 的第 2 步：改用 B", "--no-question"),
+                ("coordinator", "決定：更正 9：撤回，照舊", "--no-question"), ("coordinator", "決定:更正 9：半形冒號", "--no-question"),
+                ("coordinator", "決定：更正 9：選 C，回覆 https://github.com/o/app/issues/5#issuecomment-9"),
+                ("coordinator", "統籌承諾：更正 9：改成明天"), ("reviewer", "review：更正 9：必修 1 項（head `0123456`）")]
+        for strict in (False, True):
+            self.strict(strict)
+            for role, text, *more in said:
+                with self.subTest(text, strict=strict):
+                    out = self.make(role, text, *more)
+                    self.assertNotIn("人工核對", out)
+                    self.assertTrue(Path(shlex.split(out)[-1]).read_text(encoding="utf-8").startswith(text))
+        self.by_hand(lambda c: self.make("coordinator", "決定：更正 9：改用 B", code=c), "--no-question")
+
+    def test_a_corrected_question_needs_both_links(self):
+        old, new = self.comment(5, "提問：選 A 或 B？"), self.comment(5, "提問：更正 1000001：選 A 或 C？")
+        thread = [old, new, self.comment(5, f"決定：選 C\n\n{new['url']}", mark=True)]
+        self.gh["issues"] = [self.issue(5, comments=thread)]
+        self.snap()
+        self.assertIn(old["url"], self.cli("questions", code=1))
+        thread[2]["body"] = f"決定：選 C\n\n{new['url']} {old['url']}\n\n{MARK}"
+        self.gh["issues"] = [self.issue(5, comments=thread)]
+        self.snap()
+        self.cli("questions")
 
 
 class Patrol(Flow):
