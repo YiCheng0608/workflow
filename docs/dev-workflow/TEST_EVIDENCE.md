@@ -4,7 +4,7 @@
 
 | 命令 | 結果 |
 | --- | --- |
-| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 285 項 |
+| `python3 tests/dev-workflow/run.py`，CI（3.9 與 3.12，ubuntu-24.04） | 295 項 |
 | 同上（3.9.6），macOS | 282 項通過（`e908273`）；之後在本機只跑改到的測試檔，全套看 CI |
 | `python3.12 tests/dev-workflow/run.py`（3.12.16），macOS | 258 項通過（1.1.0） |
 | `python3 tests/dev-workflow/simulate.py`，macOS 與 CI | 從安裝到換手 116 次命令，離開碼與輸出都符合預期 |
@@ -116,7 +116,7 @@ hook 是把印出的命令交給 `sh` 執行、餵模擬的工具事件。真的
 
 **模擬**：`test_compaction` 用假的 hook 輸入與對話紀錄，沒有模型。拿掉 `agent_id` 判別、子代理列判別、格式不認得的拒絕、`PostCompact` 註冊、hook 紀錄的去重、對話紀錄的 `uuid` 去重，六處各自讓對應的測試變紅。
 
-專案與個人都接了 hook 時，獨立審查以真的 Claude Code 2.1.358、隔離的 `HOME`、**模擬模型**量到同一次壓縮記兩列。去重之後由 `test_project_and_personal_hooks_count_one_compaction_once` 執行兩份印出的 hook 命令驗證，沒有再開真的 session。
+專案與個人都接了 hook 時，獨立審查以真的 Claude Code 2.1.358、隔離的 `HOME`、**模擬模型**量到同一次壓縮記兩列。去重之後的 `1ca59a3` 由複核以同樣的環境重測，兩處都接 hook、每次壓縮仍記兩列：壓縮 1 次讀到「壓縮 1 次」、exit 0，再壓縮 1 次讀到「壓縮 2 次」、exit 10；把對話紀錄移走、只剩 hook 時結果相同。只有兩次的摘要逐字相同、又讀不到對話紀錄時會少算（2 次讀成 1 次）。對應的測試是 `test_project_and_personal_hooks_count_one_compaction_once`。
 
 沒有測：主對話的自動壓縮（只用 `/compact`）、context 真的超過門檻（只有模擬）、互動畫面的 Codex、Windows。
 
