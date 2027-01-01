@@ -334,7 +334,7 @@ def fill(argv: list[str], values: dict) -> list[str]:
 
 
 def cmd_take_over(args) -> int:
-    from . import commitments, events
+    from . import commitments, events, talk
 
     p = args.p()
     logs, me = p.claim(), session_id(args, p.env)
@@ -361,7 +361,12 @@ def cmd_take_over(args) -> int:
         print("  " + line)
     pending = events.Queue(logs).pending()
     print(f"未處理的事件 {len(pending)} 個" + (f"（seq {pending[0]['seq']}～{pending[-1]['seq']}）" if pending else ""))
-    if handle := old.get("terminal_handle"):
+    handle = old.get("terminal_handle") or ""
+    if talk.is_chat(handle):
+        print(f"舊 Chat {handle}：先讀對話，有使用者送出的交代就補到治理單；輸入框裡沒送出的字從這裡讀不到。都處理完再請使用者在 Orca 關掉這個 Chat 分頁")
+        if talk.on_orca(p):
+            print(shlex.join(["orca", "agent", "read", "--id", handle, "--limit", "20", "--json"]))
+    elif handle:
         print(f"舊 terminal {handle}：先讀畫面，有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，"
               "先向使用者確認是不是本人要說的，確認了才補。都處理完再關")
         if p["dispatch"]["backend"] == "orca":
@@ -407,7 +412,7 @@ def register(sub) -> None:
         x = s.add_parser(name, help=text)
         x.add_argument("--session", help="預設讀環境變數")
         if terminal is not None:
-            x.add_argument("--terminal", required=terminal, default="", help="自己的 terminal handle")
+            x.add_argument("--terminal", required=terminal, default="", help="自己的 terminal handle；在 Orca Chat 裡是 orca_session_id:$ORCA_AGENT_SESSION_ID")
         x.set_defaults(run=run)
         return x
 

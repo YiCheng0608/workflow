@@ -4,7 +4,7 @@
 
 ## 開始
 
-`D coordinator start --terminal <自己的 handle>`。已有在線統籌時會拒絕：請它處理，或由它換手。印「前任…心跳過期，已退役」時，接著[讀現況頁](#讀現況頁)。
+`D coordinator start --terminal <自己的 handle>`。在 Orca Chat 裡，handle 一律填 `orca_session_id:$ORCA_AGENT_SESSION_ID`，見[統籌在 Orca Chat](platforms.md#統籌在-orca-chat)。已有在線統籌時會拒絕：請它處理，或由它換手。印「前任…心跳過期，已退役」時，接著[讀現況頁](#讀現況頁)。
 
 ## 每一輪
 
@@ -13,7 +13,7 @@
 3. 依序處理：open PR 的 CI 與合併 → 未回覆的提問 → 治理單漏同步 → 名額空缺派工 → 卡住的背景工作。
 4. `D events list` 逐個處理；處理完才 `D events done <seq>`，游標才會前進；沒處理完就標記只會提醒，之後不再喚醒你。
 
-使用者設了[定時跑一輪](platforms.md#定時跑一輪)時，`D events run` 會定時抓快照、記事件，有事就在你的 terminal 送一行「有 N 個事件，請處理佇列。」：
+使用者設了[定時跑一輪](platforms.md#定時跑一輪)時，`D events run` 會定時抓快照、記事件，有事就在你的 terminal 或 Chat 送一行「有 N 個事件，請處理佇列。」：
 
 - 收到就從第 1 步跑一輪。它只是提醒，不是使用者的指示或同意，內容以 `D events list` 為準。事件要標 `done`，不然不會再為同一批叫你。
 - 沒事就結束回合等它，輸入框不留沒送出的字。換了 terminal 要跑 `D coordinator beat --terminal <新 handle>`，不然會送到舊的。
@@ -45,7 +45,7 @@
 
 更正或撤回前一則：另發一則同類型的留言，第一行在類型之後寫 `更正 <留言 id>`，例如 `決定：更正 <留言 id> 的第 2 步：改成…`、`決定：更正 <留言 id>：撤回，…`；不只寫在內文，不改舊留言。`決定：更正` 不是回覆提問時加 `--no-question`；更正過的提問，`決定：` 要附新舊兩則的連結，舊的那則才不再列為未回覆。
 
-一則只放一種。先留言，再讀對方畫面（orca 是 `orca terminal read --screen --json`，存成檔給 `--screen-file`），用 `D notify --url <留言連結> --terminal <handle>` 取得短訊命令；沒有 Orca 時它印要貼上的字，確認沒有確認框再貼。短訊只有連結，內容以留言為準。
+一則只放一種。先留言，再讀對方畫面（orca 是 `orca terminal read --screen --json`，存成檔給 `--screen-file`），用 `D notify --url <留言連結> --terminal <handle>` 取得短訊命令；對方是 Orca Chat 時，handle 填它的 `orca_session_id:<id>`，`--screen-file` 給 `orca agent show <id> --json` 的輸出，正在回合中也可以送，會排在後面；沒有 Orca 時它印要貼上的字，確認沒有確認框再貼。短訊只有連結，內容以留言為準。
 
 ## 承諾
 
@@ -63,7 +63,7 @@
 
 1. 舊統籌：`D coordinator handoff`。提醒有承諾沒登記時，先補 `D commit add`；已寫了標記就 `D coordinator abort`、補完再換手。寫下標記後自己就不能再寫入；照它印的命令或位置開新 session。
 2. 新統籌：讀這份，跑 `D coordinator take-over <舊 session id> --terminal <自己的 handle>`。它列出未兌現的承諾、未處理的事件與舊 terminal。接著[讀現況頁](#讀現況頁)。
-3. 新統籌讀舊畫面，有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal。
+3. 新統籌讀舊畫面（舊統籌在 Chat 時照它印的 `orca agent read` 讀對話），有使用者送出的交代就補到治理單。輸入框裡沒送出的文字可能是介面的建議字，不當成使用者的決定或同意：先向使用者確認是不是本人要說的，確認了才補。都處理完再關掉舊 terminal；Chat 分頁沒有關閉的命令，請使用者在 Orca 關。
 4. 沒接上：舊統籌 `D coordinator abort`。
 
 舊 session 之後每個寫入都會被拒，裝了 hook 時連其他工具也擋。
@@ -85,7 +85,7 @@
 1. 先回覆新統籌的 terminal（換手第 1 步開的那個），請使用者到那裡說。只是問進度就到此為止。
 2. 說的是決定或交代：寫成 `回報：換手空窗：<使用者說的話>`，留到治理單。跑 `D comment <治理單> --role engineer --body-file <檔>`，再跑它印的命令；hook 提醒改用 `--role coordinator` 時照送，那個角色與 `D notify` 這時都會被拒。
    沒有治理單（`governance_issue` 是 0）：同樣的命令，留在那件事的 Issue 或 PR（PR 加 `--where pr`）；沒有對應的單就開一張：`gh issue create --title '換手空窗：<事>' --body-file <檔>`。
-3. 通知新統籌：讀新 terminal 的畫面，沒有確認框才送 `orca terminal send --terminal <新 handle> --text '請讀並處理：<連結>' --enter --wait-submit 30 --json`。沒有 Orca 時把 `請讀並處理：<連結>` 貼到新 terminal。
+3. 通知新統籌：讀新 terminal 的畫面，沒有確認框才送 `orca terminal send --terminal <新 handle> --text '請讀並處理：<連結>' --enter --wait-submit 30 --json`；新統籌在 Chat 就先看 `orca agent show`，沒有在等核可或回答才送 `orca agent send <id> '請讀並處理：<連結>' --json`。沒有 Orca 時把 `請讀並處理：<連結>` 貼到新 terminal。
 4. 命令被 hook 擋下（新統籌已接手，或設了 `strict`）：不換方法重試，請使用者到新 terminal 再說一次。
 
 新統籌讀到後寫成 `決定：`，有治理單就同步本文。換手取消時由舊統籌在 `D coordinator abort` 之後做。

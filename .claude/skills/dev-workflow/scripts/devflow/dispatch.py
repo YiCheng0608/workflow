@@ -261,10 +261,13 @@ def cmd_send(args) -> int:
         task_file = Path(args.task_file).resolve()
         if not task_file.is_file():
             raise DevflowError(f"任務檔不存在：{task_file}")
-        if why := talk.check_screen(p, args.screen_file):
+        if why := talk.check_screen(p, args.screen_file, args.terminal):
             raise DevflowError(f"未送出：{why}。使用者選完後重讀畫面，再跑 dispatch-send；不要重跑 dispatch", REFUSED)
         print(talk.delivery(p, args.terminal, p.text("dispatch_notice").format(task_file=task_file)))
-        print("送出後沒看到 turn_started 就先讀 terminal，不要重送")
+        if talk.is_chat(args.terminal):
+            print("送出後用它印的 requestId 跑 orca agent wait <requestId>，看收下的那個回合；不要重送")
+        else:
+            print("送出後沒看到 turn_started 就先讀 terminal，不要重送")
     return OK
 
 
@@ -314,8 +317,8 @@ def register(sub) -> None:
     c = sub.add_parser("dispatch-send", help="畫面沒有確認框時，印出送任務的命令")
     c.add_argument("issue", type=int)
     c.add_argument("--task-file", required=True)
-    c.add_argument("--terminal", required=True)
-    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出；backend 是 orca 時必填")
+    c.add_argument("--terminal", required=True, help="terminal handle，或 Chat 的 orca_session_id:<id>")
+    c.add_argument("--screen-file", help="orca terminal read --screen --json 的輸出，Chat 是 orca agent show --json；backend 是 orca 時必填")
     c.add_argument("--session")
     c.set_defaults(run=cmd_send)
     c = sub.add_parser("review-launch", help="印出獨立審查 session 的啟動命令")

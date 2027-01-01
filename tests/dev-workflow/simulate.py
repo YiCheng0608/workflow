@@ -217,6 +217,22 @@ D('叫醒統籌', 'events', 'run', e=oe, has='已通知到 seq')
 D('同一批不再送', 'events', 'run', e=oe, has='還沒通知 0')
 if len(sends()) != 1 or '選哪個' in olog.read_text():
     fails.append('送出的短訊')
+chat = 'orca_session_id:11111111-2222-4333-8444-555555555555'
+place = {'orcaSessionId': chat.split(':')[1], 'kind': 'chat'}
+fo.write_text(f"#!{sys.executable}\nimport json, os, sys\nopen(os.environ['ORCA_LOG'], 'a').write(json.dumps(sys.argv[1:]) + chr(10))\n"
+              f"place = {place!r}\nstate = os.environ['SCREEN']\n"
+              "print(json.dumps({'ok': True, 'result': {'show': {**place, 'places': [{'state': state, 'mainAgentState': state}]},"
+              " 'send': {'status': 'accepted', 'receipt': {**place, 'requestId': 'req-1'}}, 'wait': {'status': 'done', 'outcome': 'success'}}[sys.argv[2]]}))\n")
+D('統籌改用 Orca Chat', 'coordinator', 'beat', '--terminal', chat, quiet=True)
+comment(2, '提問：另一個選哪個')
+(box / 'gh.json').write_text(json.dumps({'issues': [issues[2]], 'prs': [], 'merged': [], 'runs': runs}))
+D('Chat 正在回合中', 'events', 'run', e={**oe, 'SCREEN': 'working'}, code=3, has='這一輪不送')
+D('Chat 等使用者回答', 'events', 'run', e={**oe, 'SCREEN': 'waiting'}, code=3, has='只有使用者能處理')
+D('叫醒 Chat 裡的統籌', 'events', 'run', e={**oe, 'SCREEN': 'done'}, has='回合已結束')
+D('Chat 同一批不再送', 'events', 'run', e={**oe, 'SCREEN': 'done'}, has='還沒通知 0')
+if len(sends()) != 2 or sends()[-1][:4] != ['agent', 'send', '--id', chat] or '選哪個' in olog.read_text():
+    fails.append('送進 Chat 的短訊')
+D('統籌改回 terminal', 'coordinator', 'beat', '--terminal', 't1', quiet=True)
 D('GitHub 讀不到', 'events', 'run', e={**oe, 'GH_FAIL': 'prs'}, code=3, has='只看本機的承諾與 session')
 cfg.write_text(json.dumps(c0, ensure_ascii=False))
 D('列出事件', 'events', 'list', quiet=True)
